@@ -367,29 +367,44 @@ private actor FluidAudioTargetSpeakerDiarizationRuntime {
 
         owLog("[TargetSpeakerDiarization] Loading Sortformer models...")
         let sortformerModels: SortformerModels
+        // The SortformerV2 file FluidAudio 0.12 downloaded, which the app was tuned on. FluidAudio
+        // 0.18's default is a re-exported v2.1 model; on four recorded commands both marked the
+        // same frames as speech (27 Nov 2026), but the app keeps the model it was tuned on.
+        let pinnedSortformer = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("FluidAudio/Models/sortformer/SortformerV2.mlmodelc")
         do {
-            sortformerModels = try await SortformerModels.loadFromHuggingFace(
-                config: sortformerConfig,
-                computeUnits: .all
-            ) { progress in
-                let phase: TargetSpeakerDiarizationPreparationProgress.Phase
-                let message: String
-                switch progress.phase {
-                case .listing:
-                    phase = .listing
-                    message = "Sortformer modeli listeleniyor…"
-                case .downloading:
-                    phase = .downloading
-                    message = "Sortformer modeli indiriliyor…"
-                case .compiling:
-                    phase = .compiling
-                    message = "Sortformer modeli derleniyor…"
+            if FileManager.default.fileExists(atPath: pinnedSortformer.path) {
+                let configuration = MLModelConfiguration()
+                configuration.computeUnits = .all
+                sortformerModels = try SortformerModels(
+                    config: sortformerConfig,
+                    main: try MLModel(contentsOf: pinnedSortformer, configuration: configuration)
+                )
+            } else {
+                owLog("[TargetSpeakerDiarization] SortformerV2 not found; using FluidAudio's default model")
+                sortformerModels = try await SortformerModels.loadFromHuggingFace(
+                    config: sortformerConfig,
+                    computeUnits: .all
+                ) { progress in
+                    let phase: TargetSpeakerDiarizationPreparationProgress.Phase
+                    let message: String
+                    switch progress.phase {
+                    case .listing:
+                        phase = .listing
+                        message = "Sortformer modeli listeleniyor…"
+                    case .downloading:
+                        phase = .downloading
+                        message = "Sortformer modeli indiriliyor…"
+                    case .compiling:
+                        phase = .compiling
+                        message = "Sortformer modeli derleniyor…"
+                    }
+                    progressHandler?(TargetSpeakerDiarizationPreparationProgress(
+                        phase: phase,
+                        fractionCompleted: progress.fractionCompleted,
+                        message: message
+                    ))
                 }
-                progressHandler?(TargetSpeakerDiarizationPreparationProgress(
-                    phase: phase,
-                    fractionCompleted: progress.fractionCompleted,
-                    message: message
-                ))
             }
         } catch {
             owLog("[TargetSpeakerDiarization] SortformerModels load failed: \(error)")
@@ -406,10 +421,7 @@ private actor FluidAudioTargetSpeakerDiarizationRuntime {
         ))
         embeddingDiarizer.initialize(models: diarizerModels)
 
-        let sortformer = SortformerDiarizer(
-            config: sortformerConfig,
-            postProcessingConfig: SortformerPostProcessingConfig.default
-        )
+        let sortformer = SortformerDiarizer(config: sortformerConfig)
         sortformer.initialize(models: sortformerModels)
 
         self.embeddingDiarizer = embeddingDiarizer
@@ -509,7 +521,7 @@ private actor FluidAudioTargetSpeakerDiarizationRuntime {
     }
 
     private func makeFrames(
-        from timeline: SortformerTimeline,
+        from timeline: DiarizerTimeline,
         audioSampleCount: Int
     ) -> [TargetSpeakerActivityFrame] {
         let audioDuration = Double(audioSampleCount) / Double(TargetSpeakerDiarizationConfiguration.sampleRate)
@@ -520,8 +532,10 @@ private actor FluidAudioTargetSpeakerDiarizationRuntime {
                 Double(frameIndex + 1) * TargetSpeakerDiarizationConfiguration.frameDuration
             )
             guard end > start else { return nil }
-            let probabilities = (0..<sortformerConfig.numSpeakers).map {
-                timeline.probability(speaker: $0, frame: frameIndex)
+            // FluidAudio 0.18 answers NaN for a frame it has no prediction for.
+            let probabilities = (0..<sortformerConfig.numSpeakers).map { speaker -> Float in
+                let probability = timeline.probability(speaker: speaker, frame: frameIndex)
+                return probability.isNaN ? 0 : probability
             }
             let active = probabilities.indices.filter {
                 probabilities[$0] >= configuration.activityThreshold

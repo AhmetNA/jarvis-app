@@ -116,7 +116,7 @@ final class SmartTurnEndpointDetector: @unchecked Sendable {
         let status = status
         consumer = Task.detached(priority: .userInitiated) {
             do {
-                let vad = try await VadManager(config: VadConfig(
+                let vad = try await VadManager.pinned(config: VadConfig(
                     defaultThreshold: config.vadThreshold,
                     computeUnits: .cpuAndNeuralEngine
                 ))

@@ -208,7 +208,7 @@ final class WakeWordDetectorTests: XCTestCase {
     /// Runs the detector with the gate fed Silero's verdict the way the listener does: a chunk's
     /// verdict becomes known only after the chunk ends plus ~50 ms of inference, then is held.
     private func vadGatedRun(_ audio: [Float]) async throws -> (maxScore: Float, runShare: Double, speechChunks: Int) {
-        let vad = try await VadManager(config: VadConfig(defaultThreshold: WakeVoiceActivity.threshold))
+        let vad = try await VadManager.pinned(config: VadConfig(defaultThreshold: WakeVoiceActivity.threshold))
         let lifted = audio.map { min(max($0 / 32767 * 4, -1), 1) }   // listener gain ×4, int16 → -1…1
         let probabilities = try await vad.process(lifted).map(\.probability)
         let chunk = VadManager.chunkSize, lag = 800, hold = Int(WakeVoiceActivity.holdSeconds * 16000)

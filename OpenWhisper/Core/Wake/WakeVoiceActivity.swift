@@ -60,7 +60,7 @@ final class WakeVoiceActivity: @unchecked Sendable {
             let manager: VadManager
             let t0 = Date()
             do {
-                manager = try await VadManager(config: VadConfig(defaultThreshold: threshold, computeUnits: .cpuAndNeuralEngine))
+                manager = try await VadManager.pinned(config: VadConfig(defaultThreshold: threshold, computeUnits: .cpuAndNeuralEngine))
             } catch {
                 status.withLock { $0.failed = true }
                 owLog("[WakeVAD] Model load failed, energy gate only: \(error)")

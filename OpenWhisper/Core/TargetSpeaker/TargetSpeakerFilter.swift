@@ -337,13 +337,12 @@ private actor FluidAudioTargetSpeakerRuntime {
         diarizer.initialize(models: models)
         let tuning = TargetSpeakerTuning.resolved()
         owLog(String(format: "[TargetSpeaker] preparing VAD model vadThreshold=%.3f", tuning.vadThreshold))
-        let vad = try await VadManager(config: VadConfig(defaultThreshold: tuning.vadThreshold)) { progress in
-            progressHandler?(TargetSpeakerPreparationProgress(
-                phase: .compiling,
-                fractionCompleted: progress.fractionCompleted,
-                message: "Ses etkinliği modeli hazırlanıyor…"
-            ))
-        }
+        progressHandler?(TargetSpeakerPreparationProgress(
+            phase: .compiling,
+            fractionCompleted: nil,
+            message: "Ses etkinliği modeli hazırlanıyor…"
+        ))
+        let vad = try await VadManager.pinned(config: VadConfig(defaultThreshold: tuning.vadThreshold))
         self.diarizer = diarizer
         self.vad = vad
         progressHandler?(TargetSpeakerPreparationProgress(
