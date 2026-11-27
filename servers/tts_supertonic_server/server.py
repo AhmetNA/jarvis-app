@@ -14,6 +14,13 @@ import sys
 import threading
 import time
 import wave
+
+# Core ML frees the last predict's inputs on its own queue, and coremltools 9.0 hands them to
+# Python's allocator there without the GIL: the server segfaulted ~0.5 s after the warm-up,
+# every time it sat idle (27 Nov 2026). The system allocator is safe from any thread.
+if os.environ.get("PYTHONMALLOC") != "malloc":
+    os.environ["PYTHONMALLOC"] = "malloc"
+    os.execv(sys.executable, [sys.executable] + sys.argv)
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from unicodedata import normalize
