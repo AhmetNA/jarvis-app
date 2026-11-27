@@ -8,7 +8,7 @@ let package = Package(
         .macOS("14.2")
     ],
     dependencies: [
-        .package(url: "https://github.com/argmaxinc/WhisperKit.git", from: "0.9.0"),
+        .package(url: "https://github.com/argmaxinc/argmax-oss-swift.git", exact: "1.1.1"),
         .package(url: "https://github.com/FluidInference/FluidAudio.git", exact: "0.18.4"),
         .package(path: "Vendor/onnxruntime-swift-package-manager"),
     ],
@@ -24,7 +24,7 @@ let package = Package(
         .executableTarget(
             name: "OpenWhisper",
             dependencies: [
-                .product(name: "WhisperKit", package: "WhisperKit"),
+                .product(name: "WhisperKit", package: "argmax-oss-swift"),
                 .product(name: "FluidAudio", package: "FluidAudio"),
                 .product(name: "onnxruntime", package: "onnxruntime-swift-package-manager"),
                 "CDeepFilter",

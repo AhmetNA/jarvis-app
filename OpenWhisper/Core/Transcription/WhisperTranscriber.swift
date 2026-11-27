@@ -526,7 +526,7 @@ final class WhisperTranscriber: @unchecked Sendable {
             wordTimestamps: wordTimestamps,
             promptTokens: promptTokens,
             suppressBlank: true,
-            supressTokens: nil,
+            suppressTokens: nil,
             compressionRatioThreshold: 2.0,
             logProbThreshold: isRecovery ? -1.8 : -1.2,
             firstTokenLogProbThreshold: firstTokenLogProbThreshold,
