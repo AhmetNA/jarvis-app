@@ -1,5 +1,5 @@
 {
-  "originHash" : "4394583274991e5398eeeb3ed74aab0881e2d9718e8848a1e10b28b6fe20f827",
+  "originHash" : "98be0a110ffdb355180df0841540c4bba7dc1964f99fc45c7414ee2e9b3ed1e3",
   "pins" : [
     {
       "identity" : "fluidaudio",
@@ -8,15 +8,6 @@
       "state" : {
         "revision" : "9830ce835881c0d0d40f90aabfaae3a6da5bebfb",
         "version" : "0.12.4"
-      }
-    },
-    {
-      "identity" : "onnxruntime-swift-package-manager",
-      "kind" : "remoteSourceControl",
-      "location" : "https://github.com/microsoft/onnxruntime-swift-package-manager",
-      "state" : {
-        "revision" : "bbc428e168a0374eb7d0503cdb7c73fdc1d99751",
-        "version" : "1.19.2"
       }
     },
     {
