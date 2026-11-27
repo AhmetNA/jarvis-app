@@ -1,8 +1,9 @@
-# Same mlx-audio as servers/tts_server (its Qwen3-ASR code was tested with it on 2026-09-30).
-mlx-audio==0.5.6
-mlx==0.32.2
-mlx-metal==0.32.2
-numpy==2.5.3
-transformers==5.17.0
-huggingface-hub==1.33.0
+# Updated and tested with a recorded Turkish command on 2026-11-27 (servers/tts_server stays on
+# mlx-audio 0.5.6: OmniVoice uses its internals).
+mlx-audio==0.6.8
+mlx==0.32.5
+mlx-metal==0.32.5
+numpy==2.5.5
+transformers==5.24.1
+huggingface-hub==2.5.0
 soundfile==0.14.0
