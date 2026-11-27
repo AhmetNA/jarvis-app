@@ -18,6 +18,8 @@ import wave
 # Core ML frees the last predict's inputs on its own queue, and coremltools 9.0 hands them to
 # Python's allocator there without the GIL: the server segfaulted ~0.5 s after the warm-up,
 # every time it sat idle (27 Nov 2026). The system allocator is safe from any thread.
+# Fixed upstream in apple/coremltools#2829 (after 9.0); drop this once requirements.txt
+# moves to a release that includes it.
 if os.environ.get("PYTHONMALLOC") != "malloc":
     os.environ["PYTHONMALLOC"] = "malloc"
     os.execv(sys.executable, [sys.executable] + sys.argv)
