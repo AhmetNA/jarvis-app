@@ -721,9 +721,25 @@ extension AppState {
     /// A commands-only session heard something that isn't a command. When the user called Jarvis
     /// and Whisper only missed the word (19 Nov 2026: 53 s of their own talk dropped silently),
     /// what they said is copied, never lost. Words heard only over playback stay dropped.
-    @MainActor private func dropNonCommand(_ run: FinishRun) {
+    @MainActor private func dropNonCommand(_ run: FinishRun) async {
         let session = run.session
         let trimmed = run.trimmed
+        if session.wakeWordUnheard, session.wakeSpeakerVerified, !session.wakeUnconfirmed, !session.followsCommand,
+           !session.heardOnlyOverPlayback, session.isVoiceCommand, !RemoteControl.screenIsLocked, !trimmed.isEmpty {
+            let focus = session.routingFocus
+            let isQuestion = JarvisAddressee.looksLikeQuestion(trimmed)
+            let score = isQuestion && focus == .unknown && (self.ollamaAvailable || SetFitDecider.isActive)
+                ? await JarvisAddressee.score(text: trimmed, frontApp: session.targetApp?.localizedName,
+                                              lastReply: JarvisChat.shared.recentReply, model: self.ollamaModel)
+                : nil
+            if JarvisAddressee.weakWakeAnswers(focusStatus: focus, isQuestion: isQuestion, score: score,
+                                               minScore: JarvisAddressee.minScore) {
+                owLog("[FollowUp] Wake word not heard, but your voice asked a question with focus \(focus.rawValue) (score \(score.map(String.init) ?? "not-used")) → Jarvis chat: '\(trimmed)'")
+                session.latency.finishDecision(route: "uyanma doğrulanmadı, soru → Jarvis sohbet")
+                await chat(run, trimmed, detail: "Jarvis sohbet")
+                return
+            }
+        }
         if session.wakeWordUnheard, !session.heardOnlyOverPlayback, !trimmed.isEmpty {
             owLog("[FollowUp] Wake word not heard, not a command; copied to the clipboard: '\(trimmed)'")
             session.latency.finishDecision(route: "uyanma doğrulanmadı, panoya kopyalandı")
@@ -784,7 +800,7 @@ extension AppState {
                     // "Kapatma butonuna bas" right after a command: said outright, so it counts.
                     if await screenAction(run) { return true }
                 }
-                dropNonCommand(run)
+                await dropNonCommand(run)
                 return true
             }
         }
@@ -2593,7 +2609,7 @@ extension AppState {
             // may still read it as one. Never for words heard only over playback.
             if session.followsCommand, !session.wakeWordUnheard, !session.heardOnlyOverPlayback,
                await runRewrittenCommand(run) { return }
-            dropNonCommand(run)
+            await dropNonCommand(run)
             return
         }
         let front = session.targetApp?.bundleIdentifier

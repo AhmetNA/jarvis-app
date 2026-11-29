@@ -3,6 +3,21 @@ import XCTest
 
 final class JarvisAddresseeTests: XCTestCase {
 
+    func testWeakWakeAnswersOnlyQuestionsOutsideTextFields() {
+        let led = "yeni bir led lamba aldık. Bunun elektrik tüketimi ne kadar olur? Böyle yanıp sönmeli bir versiyonu sence?"
+        let mail = "bana bir tane mailde drive linki geldi onları bulabileceğimiz yani mailde ara ve bul onları gönder"
+        func answers(_ text: String, _ focus: TextFocusStatus, score: Int? = nil) -> Bool {
+            JarvisAddressee.weakWakeAnswers(focusStatus: focus, isQuestion: JarvisAddressee.looksLikeQuestion(text),
+                                            score: score, minScore: 70)
+        }
+        XCTAssertTrue(answers(led, .notEditable))
+        XCTAssertFalse(answers(led, .editable, score: 95))
+        XCTAssertFalse(answers(led, .unknown, score: 40))
+        XCTAssertTrue(answers(led, .unknown, score: 85))
+        XCTAssertFalse(answers("Kuraya bakma.", .notEditable))
+        XCTAssertFalse(answers(mail, .editable))
+    }
+
     func testLeadingTypeOverride() {
         XCTAssertEqual(JarvisAddressee.leadingTypeCommand("Buraya yaz: yarın toplantıya geç kalacağım"),
                        "yarın toplantıya geç kalacağım")

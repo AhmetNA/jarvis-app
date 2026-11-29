@@ -51,6 +51,20 @@ enum JarvisAddressee {
         }
     }
 
+    /// A weak wake Whisper didn't confirm, but the user's voice: normally only a command is
+    /// taken and anything else is copied. A question with no text field focused can't be
+    /// dictation, so Jarvis answers it ("Bunun elektrik tüketimi ne kadar olur?" over a Safari
+    /// video was copied, 29 Nov 2026). A text field keeps it on the clipboard: the user talking
+    /// to someone matches the profile too (5 Nov 2026). Unknown focus needs the addressee score.
+    static func weakWakeAnswers(focusStatus: TextFocusStatus, isQuestion: Bool, score: Int?, minScore: Int) -> Bool {
+        guard isQuestion else { return false }
+        switch focusStatus {
+        case .editable: return false
+        case .notEditable: return true
+        case .unknown: return isForJarvis(score: score, minScore: minScore)
+        }
+    }
+
     private static let questionRegex = try! NSRegularExpression(
         pattern: #"\?|\b(?:m[ıiuü](?:y[ıiuü]m|s[ıiuü]n|y[ıiuü]z|s[ıiuü]n[ıiuü]z|d[ıiuü]r|yd[ıiuü]|ym[ıiuü][sş])?|ne(?:den|ler|yi|ye)?|nas[ıi]l|hangi\w*|kim\w*|nere\w*|ka[çc]\w*|niye|ni[çc]in)\b"#,
         options: [.caseInsensitive])
