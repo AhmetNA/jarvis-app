@@ -194,11 +194,13 @@ struct LockScreenIndicatorView: View {
                                     .font(.custom("Avenir Next", size: 30).weight(.ultraLight))
                                     .tracking(12)
                                     .foregroundStyle(.white)
-                                Text(loc(statusText))
-                                    .font(.custom("Avenir Next", size: 12).weight(.semibold))
-                                    .tracking(5)
-                                    .foregroundStyle(statusColor)
-                                    .contentTransition(.opacity)
+                                if let statusText {
+                                    Text(loc(statusText))
+                                        .font(.custom("Avenir Next", size: 12).weight(.semibold))
+                                        .tracking(5)
+                                        .foregroundStyle(statusColor)
+                                        .contentTransition(.opacity)
+                                }
                             }
                         }
                         .shadow(color: .black.opacity(0.5), radius: 8)
@@ -228,10 +230,11 @@ struct LockScreenIndicatorView: View {
             .contentTransition(.opacity)
     }
 
-    private var statusText: String {
+    /// Nil while Jarvis sleeps: the dim core already says so.
+    private var statusText: String? {
         if appState.shownRecordingState == .transcribing || appState.jarvisActivity == .thinking { return "DÜŞÜNÜYOR" }
         if appState.jarvisActivity == .speaking { return "KONUŞUYOR" }
-        return appState.wakeWordListening ? "UYANIK" : "UYKUDA"
+        return appState.wakeWordListening ? "UYANIK" : nil
     }
 
     /// Blue while listening, green while thinking, pink while speaking.
