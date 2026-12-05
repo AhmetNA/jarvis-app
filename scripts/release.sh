@@ -19,13 +19,16 @@ if pgrep -x Jarvis >/dev/null; then
     trap 'open /Applications/Jarvis.app 2>/dev/null || true' EXIT
 fi
 
-SKIP_INSTALL=1 bash build.sh
+# Releases are signed with the self-signed "Jarvis" certificate from the maintainer's
+# keychain: it carries no personal details, and the same identity on every release keeps
+# macOS permissions across updates. Override with SIGNING_IDENTITY=... if needed.
+SIGNING_IDENTITY="${SIGNING_IDENTITY:-Jarvis}" SKIP_INSTALL=1 bash build.sh
 
 # An ad-hoc signature changes with every build, so macOS would ask for the microphone and
 # accessibility permissions again after each update. Only a real signing identity keeps them.
 SIGNATURE="$(codesign -dvv "$APP" 2>&1)"
 if ! grep -q '^Authority=' <<<"$SIGNATURE"; then
-    echo "Error: $APP is ad-hoc signed. Install an Apple Development certificate (free Apple ID in Xcode)."
+    echo "Error: $APP is ad-hoc signed. Import the \"Jarvis\" signing certificate into the keychain."
     exit 1
 fi
 codesign --verify --deep --strict "$APP"

@@ -56,7 +56,7 @@ Accessibility API → text pasted into the active app
 | --- | --- |
 | Mac | Apple Silicon: M1, M2, M3, or M4 |
 | macOS | 14.0 or newer |
-| Build tools | Xcode Command Line Tools; the full Xcode app is not required |
+| Build tools | Only to build from source: Xcode Command Line Tools; the full Xcode app is not required |
 | Optional cleanup | Ollama plus `gemma4:e2b-it-qat` (default), `gemma4:e4b-it-qat` (more accurate, 2x the RAM) or `qwen3.5:4b` |
 | Optional voice add-ons | `uv` and Python 3.12 for the local voices and SetFit decider (see below) |
 | Optional Spotify | A Spotify Developer application and Spotify Premium for playback endpoints |
@@ -65,11 +65,15 @@ Intel Macs are not supported by the current build.
 
 ## Quick start
 
-### 1. Install build tools
+### 1. Install Jarvis
 
 ```bash
-xcode-select --install
+curl -fsSL https://raw.githubusercontent.com/AhmetNA/jarvis-app/main/install.sh | bash
 ```
+
+This downloads the latest ready-built release into `/Applications` and launches it; no build tools are needed. Run the same command again to update.
+
+You can also download `Jarvis-arm64.zip` from the [Releases](https://github.com/AhmetNA/jarvis-app/releases) page. The app is not notarized by Apple, so macOS blocks the first launch of a browser download: right-click `Jarvis.app` › **Open**, or use **System Settings › Privacy & Security › Open Anyway**.
 
 ### 2. Install Ollama (recommended)
 
@@ -83,9 +87,10 @@ ollama pull gemma4:e2b-it-qat
 
 Ollama should be available at `http://localhost:11434` while Jarvis is running.
 
-### 3. Build and install Jarvis
+### Build from source
 
 ```bash
+xcode-select --install
 git clone https://github.com/AhmetNA/jarvis-app.git
 cd jarvis-app
 bash build.sh
@@ -98,12 +103,10 @@ SKIP_INSTALL=1 bash build.sh
 open build/Jarvis.app
 ```
 
-### One-line update/install
-
-After the repository is public, the following command clones or updates `~/.jarvis`, builds the app, and installs it:
+The installer can also clone or update `~/.jarvis` and build from there:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/AhmetNA/jarvis-app/main/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/AhmetNA/jarvis-app/main/install.sh | bash -s -- --source
 ```
 
 ## First launch permissions
