@@ -1,0 +1,133 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Jarvis — Mac için yerel sesli yazma ve sesli asistan</title>
+<meta name="description" content="Jarvis, Apple Silicon Mac'ler için menü çubuğunda çalışan, sesi Mac'te yazıya çeviren ve “Hey Jarvis” ile komut alan açık kaynak bir uygulama.">
+<style>
+  :root {
+    --bg: #f7f6f2;
+    --surface: #ffffff;
+    --ink: #16181d;
+    --muted: #5b6070;
+    --line: #dfe1e6;
+    --accent: #1f3a6b;
+    --accent-soft: #e6ecf6;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font: 17px/1.6 -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
+    color: var(--ink);
+    background: var(--bg);
+  }
+  a { color: var(--accent); }
+  .wrap { max-width: 960px; margin: 0 auto; padding: 0 24px; }
+  header.top { display: flex; justify-content: space-between; align-items: center; padding: 20px 0; }
+  .brand { font-weight: 700; font-size: 20px; letter-spacing: -0.01em; }
+  .top nav a { margin-left: 20px; text-decoration: none; color: var(--muted); }
+  .top nav a:hover { color: var(--ink); }
+  .hero { padding: 72px 0 56px; }
+  .hero h1 { font-size: clamp(36px, 6vw, 56px); line-height: 1.1; margin: 0 0 18px; letter-spacing: -0.02em; }
+  .hero p { font-size: 20px; color: var(--muted); max-width: 640px; margin: 0 0 28px; }
+  .btn { display: inline-block; padding: 12px 22px; border-radius: 10px; text-decoration: none; font-weight: 600; }
+  .btn.primary { background: var(--accent); color: #fff; }
+  .btn.ghost { border: 1px solid var(--line); color: var(--ink); background: var(--surface); margin-left: 8px; }
+  .tags { margin-top: 26px; color: var(--muted); font-size: 15px; }
+  section { padding: 48px 0; border-top: 1px solid var(--line); }
+  h2 { font-size: 28px; margin: 0 0 24px; letter-spacing: -0.01em; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 16px; }
+  .card { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 20px; }
+  .card h3 { margin: 0 0 6px; font-size: 18px; }
+  .card p { margin: 0; color: var(--muted); font-size: 16px; }
+  .flow { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+  .flow span { background: var(--accent-soft); color: var(--accent); padding: 8px 14px; border-radius: 999px; font-size: 15px; }
+  .flow i { color: var(--muted); font-style: normal; }
+  pre { background: #16181d; color: #e8eaf0; padding: 18px 20px; border-radius: 12px; overflow-x: auto; font-size: 15px; line-height: 1.5; }
+  table { width: 100%; border-collapse: collapse; background: var(--surface); border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
+  td { padding: 12px 16px; border-top: 1px solid var(--line); vertical-align: top; }
+  tr:first-child td { border-top: 0; }
+  td:first-child { font-weight: 600; width: 34%; }
+  footer { padding: 32px 0 48px; color: var(--muted); font-size: 15px; border-top: 1px solid var(--line); }
+  @media (max-width: 560px) {
+    .top nav { display: none; }
+    .btn.ghost { margin: 10px 0 0; }
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header class="top">
+    <div class="brand">Jarvis</div>
+    <nav>
+      <a href="#ozellikler">Özellikler</a>
+      <a href="#kurulum">Kurulum</a>
+      <a href="https://github.com/AhmetNA/jarvis-app">GitHub</a>
+    </nav>
+  </header>
+
+  <div class="hero">
+    <h1>Konuş, Mac'in yazsın.</h1>
+    <p>Jarvis, menü çubuğunda çalışan bir sesli yazma uygulaması ve sesli asistandır. Sesini Mac'inde yazıya çevirir, yazıyı imlecin olduğu yere yapıştırır; “Hey Jarvis” dediğinde komutlarını dinler.</p>
+    <a class="btn primary" href="#kurulum">Kur</a>
+    <a class="btn ghost" href="https://github.com/AhmetNA/jarvis-app">Kaynak kod</a>
+    <div class="tags">macOS 14+ · Apple Silicon (M1–M4) · Açık kaynak, MIT lisansı</div>
+  </div>
+
+  <section id="ozellikler">
+    <h2>Özellikler</h2>
+    <div class="grid">
+      <div class="card"><h3>Mac'te yazıya çevirme</h3><p>Whisper, Core ML ve Neural Engine ile cihazda çalışır. Normal dikte sırasında ses Mac'ten çıkmaz.</p></div>
+      <div class="card"><h3>Her yerde dikte</h3><p>Fn / Globe tuşunu basılı tut, konuş, bırak. Yazı aktif uygulamadaki imlece yapıştırılır.</p></div>
+      <div class="card"><h3>“Hey Jarvis”</h3><p>Uyandırma sözüyle sesli oturum açılır: sistem, Spotify, zamanlayıcı ve alarm, takvim, Safari, video ve Claude Code komutları.</p></div>
+      <div class="card"><h3>Türkçe temizleme</h3><p>İsteğe bağlı yerel Ollama modeli noktalamayı düzeltir, “ııı” gibi dolgu sözcüklerini atar.</p></div>
+      <div class="card"><h3>Sesli hatırlatıcı</h3><p>“Bana 10 dakika sonra toplantıyı hatırlat” demen yeterli.</p></div>
+      <div class="card"><h3>Düzeltme öğrenme</h3><p>Sık yanlış duyulan sözcükleri bir kez öğret; Jarvis sonraki seferde doğru yazar.</p></div>
+      <div class="card"><h3>Yerel sesli cevap</h3><p>Jarvis cevaplarını Mac'te çalışan bir sesle söyler.</p></div>
+      <div class="card"><h3>Mikrofon seçimi</h3><p>Kulaklık bağlıysa onun mikrofonunu, değilse Mac'in kendi mikrofonunu kullanır; istersen elle seçersin.</p></div>
+    </div>
+  </section>
+
+  <section>
+    <h2>Nasıl çalışır</h2>
+    <div class="flow">
+      <span>Fn / Globe</span><i>→</i>
+      <span>Mikrofon</span><i>→</i>
+      <span>WhisperKit + Core ML</span><i>→</i>
+      <span>İsteğe bağlı Ollama temizleme</span><i>→</i>
+      <span>İmlece yapıştırma</span>
+    </div>
+  </section>
+
+  <section id="kurulum">
+    <h2>Kurulum</h2>
+    <p>Xcode komut satırı araçları yeterli; tam Xcode gerekmez.</p>
+<pre>xcode-select --install
+git clone https://github.com/AhmetNA/jarvis-app.git
+cd jarvis-app
+bash build.sh</pre>
+    <p><code>build.sh</code> uygulamayı derler, <code>/Applications/Jarvis.app</code> olarak kurar ve açar. Temizleme için isteğe bağlı olarak Ollama:</p>
+<pre>brew install ollama
+ollama pull gemma4:e2b-it-qat</pre>
+    <p>İlk açılışta mikrofon ve erişilebilirlik izni ister; yazıyı imlece yapıştırmak için erişilebilirlik gerekir.</p>
+  </section>
+
+  <section>
+    <h2>Gereksinimler</h2>
+    <table>
+      <tr><td>Mac</td><td>Apple Silicon: M1, M2, M3 veya M4</td></tr>
+      <tr><td>macOS</td><td>14.0 veya üstü</td></tr>
+      <tr><td>Derleme</td><td>Xcode Command Line Tools</td></tr>
+      <tr><td>İsteğe bağlı</td><td>Ollama (temizleme), Spotify Premium (müzik komutları)</td></tr>
+    </table>
+  </section>
+
+  <footer>
+    Jarvis açık kaynaklıdır, MIT lisansıyla dağıtılır. ·
+    <a href="https://github.com/AhmetNA/jarvis-app">GitHub</a> ·
+    <a href="https://github.com/AhmetNA/jarvis-app/issues">Sorun bildir</a>
+  </footer>
+</div>
+</body>
+</html>
