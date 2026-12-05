@@ -136,13 +136,32 @@
 
 <section id="kurulum"><div class="wrap">
   <h2>Mac'e kur</h2>
-  <p>Gereken: Apple Silicon (M1 ve sonrası) bir Mac, macOS 14 veya üstü, Xcode Command Line Tools.</p>
+  <p>Gereken: Apple Silicon (M1 ve sonrası) bir Mac ve macOS 14 veya üstü. Xcode gerekmez.</p>
+  <p>Terminal'e yapıştır; hazır uygulamayı indirip <b>Uygulamalar</b> klasörüne kurar ve açar. Güncellemek için aynı komutu yeniden çalıştır.</p>
   <pre>curl -fsSL https://raw.githubusercontent.com/AhmetNA/jarvis-app/main/install.sh | bash</pre>
-  <p>Ya da kaynak koddan:</p>
-  <pre>git clone https://github.com/AhmetNA/jarvis-app.git
+  <p>Ya da <a href="https://github.com/AhmetNA/jarvis-app/releases">Sürümler</a> sayfasından <code>Jarvis-arm64.zip</code> dosyasını indir. Uygulama Apple tarafından onaylanmadığı için macOS ilk açılışı engeller: <code>Jarvis.app</code>'e sağ tıkla › <b>Aç</b>, ya da <b>Sistem Ayarları › Gizlilik ve Güvenlik › Yine de Aç</b>.</p>
+
+  <h3>İlk açılış</h3>
+  <p>Jarvis menü çubuğunda çalışır; pencere açılmazsa menü çubuğundaki simgesine tıkla. macOS sorduğunda şu izinleri ver:</p>
+  <ul>
+    <li><b>Mikrofon:</b> dikte için.</li>
+    <li><b>Erişilebilirlik:</b> Fn kısayolu ve metni diğer uygulamalara yapıştırmak için.</li>
+    <li><b>Otomasyon:</b> yalnız Spotify ve Hatırlatıcılar komutları için.</li>
+    <li><b>Bildirimler:</b> hatırlatma bildirimleri için.</li>
+  </ul>
+  <p>Fn tuşu emoji penceresini açıyorsa: <b>Sistem Ayarları › Klavye › 🌐 tuşuna basınca › Hiçbir Şey Yapma</b>.</p>
+
+  <h3>Metin düzeltme (önerilir)</h3>
+  <p>Dolgu kelimelerini atmak ve noktalamayı düzeltmek için yerel Ollama modeli:</p>
+  <pre>brew install ollama
+ollama pull gemma4:e2b-it-qat</pre>
+
+  <h3>Kaynak koddan derle</h3>
+  <pre>xcode-select --install
+git clone https://github.com/AhmetNA/jarvis-app.git
 cd jarvis-app
 bash build.sh</pre>
-  <p>Ayrıntılar, izinler ve isteğe bağlı eklentiler için <a href="https://github.com/AhmetNA/jarvis-app#readme">README</a>'ye bak.</p>
+  <p>Ayrıntılar ve isteğe bağlı eklentiler için <a href="https://github.com/AhmetNA/jarvis-app#readme">README</a>'ye bak.</p>
 </div></section>
 
 <footer><div class="wrap">
