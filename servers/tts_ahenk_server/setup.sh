@@ -3,7 +3,7 @@
 set -e
 cd "$(dirname "$0")"
 
-DEST="$HOME/Library/Application Support/OpenWhisper/tts-ahenk"
+DEST="$HOME/Library/Application Support/Jarvis/tts-ahenk"
 mkdir -p "$DEST"
 
 if ! command -v uv >/dev/null; then

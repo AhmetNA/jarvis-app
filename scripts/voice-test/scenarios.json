@@ -17,7 +17,7 @@
    "expect": ["\\[Route\\] spotify"]},
 
   {"name": "timer-kur", "say": "On dakikalık zamanlayıcı kur",
-   "skip_if": "grep -q '[a-z]' \"$HOME/Library/Application Support/OpenWhisper/timers.json\"",
+   "skip_if": "grep -q '[a-z]' \"$HOME/Library/Application Support/Jarvis/timers.json\"",
    "expect": ["\\[Route\\] timer \\(start\\(seconds: 600"]},
   {"name": "timer-kalan", "smoke": true, "say": "Zamanlayıcı ne kadar kaldı?",
    "expect": ["\\[Route\\] timer \\(remaining\\)"]},

@@ -1,17 +1,17 @@
 import Foundation
 
 // Standalone verification harness — NOT part of the app target (kept outside
-// OpenWhisper/ so SwiftPM never compiles it into the executable).
+// Jarvis/ so SwiftPM never compiles it into the executable).
 //
 // SpotifyManager.swift pulls in SpotifyController.swift and SpotifyWebAPI.swift as
-// dependencies, and all three call the app's `owLog` and `OpenWhisperNotification.post`
-// (both defined in OpenWhisper/App/OpenWhisperApp.swift, alongside `@main`, which
+// dependencies, and all three call the app's `owLog` and `JarvisNotification.post`
+// (both defined in Jarvis/App/JarvisApp.swift, alongside `@main`, which
 // top-level-code files like this one can't link against) — so tiny local stubs are
 // passed in their place instead of pulling in the whole App/ target.
 //
 // Only the pure, AppKit/ApplicationServices-free logic is exercised here: CorrectionEngine,
 // TurkishDateParser, SpotifyManager's query extraction. CorrectionStore is @MainActor and
-// persists to the REAL ~/Library/Application Support/OpenWhisper/corrections.json, so it is
+// persists to the REAL ~/Library/Application Support/Jarvis/corrections.json, so it is
 // deliberately NOT exercised by this harness — doing so from a top-level-code file would
 // require hopping onto the main actor and would read/write the current user's live corrections
 // store as a side effect of running tests.
@@ -20,16 +20,16 @@ import Foundation
 //   cat > /tmp/owlog_stub.swift <<'EOF'
 //   import Foundation
 //   func owLog(_ msg: String) {}
-//   enum OpenWhisperNotification {
-//       static func post(title: String, body: String, isError: Bool = false, identifierPrefix: String = "openwhisper") {}
+//   enum JarvisNotification {
+//       static func post(title: String, body: String, isError: Bool = false, identifierPrefix: String = "jarvis") {}
 //   }
 //   EOF
-//   swiftc Tools/main.swift OpenWhisper/Core/Correction/CorrectionEngine.swift \
-//     OpenWhisper/Core/Commands/TurkishDateParser.swift OpenWhisper/Core/Commands/SpokenDuration.swift \
-//     OpenWhisper/Core/Integrations/Spotify/SpotifyManager.swift \
-//     OpenWhisper/Core/Integrations/Spotify/SpotifyController.swift OpenWhisper/Core/Integrations/Spotify/SpotifyWebAPI.swift \
-//     OpenWhisper/Core/Integrations/Spotify/SpotifyRequestParser.swift OpenWhisper/Core/Correction/LLMCleanup.swift \
-//     OpenWhisper/Core/Correction/GlossaryStore.swift \
+//   swiftc Tools/main.swift Jarvis/Core/Correction/CorrectionEngine.swift \
+//     Jarvis/Core/Commands/TurkishDateParser.swift Jarvis/Core/Commands/SpokenDuration.swift \
+//     Jarvis/Core/Integrations/Spotify/SpotifyManager.swift \
+//     Jarvis/Core/Integrations/Spotify/SpotifyController.swift Jarvis/Core/Integrations/Spotify/SpotifyWebAPI.swift \
+//     Jarvis/Core/Integrations/Spotify/SpotifyRequestParser.swift Jarvis/Core/Correction/LLMCleanup.swift \
+//     Jarvis/Core/Correction/GlossaryStore.swift \
 //     /tmp/owlog_stub.swift -o /tmp/ow_harness && /tmp/ow_harness
 
 var failures = 0
@@ -516,7 +516,7 @@ func manualAccepted(pastedText: String, prefix: String, suffix: String, newField
 }
 
 do {
-    // Realistic mid-sentence correction: OpenWhisper pasted a mishearing anchored by unrelated
+    // Realistic mid-sentence correction: Jarvis pasted a mishearing anchored by unrelated
     // words on both sides ("bana" before, "gönderir misin" after), and the user both fixes the
     // mishearing AND edits text OUTSIDE the pasted span (the suffix sentence gains more words) —
     // exactly the "surrounding text changed too" shape the automatic strict path bails on.
@@ -689,7 +689,7 @@ do {
 // MARK: - 19. CorrectionStore.recordManualObservation — NOT exercised by this harness
 //
 // CorrectionStore is @MainActor and its `storageURL` points at the REAL
-// ~/Library/Application Support/OpenWhisper/corrections.json — there is no test seam to
+// ~/Library/Application Support/Jarvis/corrections.json — there is no test seam to
 // redirect it, and this harness is plain top-level code (not main-actor-isolated, not async).
 // Exercising `recordManualObservation` here would mean either fighting actor isolation from a
 // script-like entry point or, worse, actually reading/mutating the current user's live learned

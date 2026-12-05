@@ -3,9 +3,9 @@
 
 Every scenario's sentence is synthesized ("Hey Jarvis" in an English voice, the command in
 Turkish), normalized to a real mic's level and played into the microphone stream through
-`openwhisper://voicetest/play` (see `VoiceTestInjector.swift`). The wake word, recording,
+`jarvis://voicetest/play` (see `VoiceTestInjector.swift`). The wake word, recording,
 transcription, routing and the action itself run for real; the scenario passes when its
-`expect` patterns show up in /tmp/openwhisper.log and none of its `forbid` patterns do.
+`expect` patterns show up in /tmp/jarvis.log and none of its `forbid` patterns do.
 Nothing is pasted while a test runs, and the real mic is muted.
 
     python3 scripts/voice-test/voice_test.py              # quick smoke set (~1 min)
@@ -37,9 +37,9 @@ import uuid
 import wave
 from pathlib import Path
 
-LOG = Path("/tmp/openwhisper.log")
-CLIP_DIR = Path.home() / "Library/Application Support/OpenWhisper/VoiceTests"
-DOMAIN = "com.openwhisper.app"
+LOG = Path("/tmp/jarvis.log")
+CLIP_DIR = Path.home() / "Library/Application Support/Jarvis/VoiceTests"
+DOMAIN = "com.jarvis.app"
 RATE = 48_000
 HERE = Path(__file__).resolve().parent
 # Real speech on the built-in mic, raw: about -50…-35 dBFS RMS (`[AudioEngine] Input level
@@ -111,7 +111,7 @@ def read_from(offset: int) -> str:
 
 def wait_until_listening(timeout: float = 120) -> None:
     """After a rebuild (`./build.sh`) Jarvis needs a moment before the wake listener runs."""
-    if subprocess.run(["pgrep", "-x", "OpenWhisper"], capture_output=True).returncode != 0:
+    if subprocess.run(["pgrep", "-x", "Jarvis"], capture_output=True).returncode != 0:
         sys.exit("Jarvis is not running (open /Applications/Jarvis.app)")
     text = LOG.read_text("utf-8", "replace")
     last_launch = text.rfind("applicationDidFinishLaunching")
@@ -123,7 +123,7 @@ def wait_until_listening(timeout: float = 120) -> None:
         if "[WakeWord] Listening on" in LOG.read_text("utf-8", "replace")[last_launch:]:
             return
         time.sleep(1)
-    sys.exit("The wake listener never started (see /tmp/openwhisper.log)")
+    sys.exit("The wake listener never started (see /tmp/jarvis.log)")
 
 
 def run_shell(commands: list[str]) -> None:
@@ -144,7 +144,7 @@ def run_scenario(sc: dict, args) -> tuple[bool, str, str]:
     focus = sc.get("focus", "editable")
     # Replies are synthesized and "played" at zero volume unless the scenario is about them.
     audible = "1" if sc.get("audible") else "0"
-    open_url(f"openwhisper://voicetest/play?file={clip.name}&speaker={speaker}&focus={focus}"
+    open_url(f"jarvis://voicetest/play?file={clip.name}&speaker={speaker}&focus={focus}"
              f"&audible={audible}&id={marker}")
     expects = [re.compile(p) for p in sc.get("expect", [])]
     forbids = [re.compile(p) for p in sc.get("forbid", [])]
@@ -183,7 +183,7 @@ def run_scenario(sc: dict, args) -> tuple[bool, str, str]:
 
 
 def summarize(log: str) -> str:
-    keep = re.compile(r"\[(WakeWord\] (Detected|Weak|Candidate)|OpenWhisper\] Raw|Route|Addressee|FollowUp|Voice\]|VoiceTest|Timer|System|Result|Speakers)")
+    keep = re.compile(r"\[(WakeWord\] (Detected|Weak|Candidate)|Jarvis\] Raw|Route|Addressee|FollowUp|Voice\]|VoiceTest|Timer|System|Result|Speakers)")
     return "\n".join("      " + l[26:200] for l in log.splitlines() if keep.search(l))
 
 
@@ -202,7 +202,7 @@ def main() -> None:
     args = parser.parse_args()
 
     if args.say:
-        scenarios = [{"name": "say", "say": args.say, "expect": [r"\[OpenWhisper\] Raw:"], "timeout": 30}]
+        scenarios = [{"name": "say", "say": args.say, "expect": [r"\[Jarvis\] Raw:"], "timeout": 30}]
         args.verbose = True
     else:
         scenarios = json.loads(args.scenarios.read_text("utf-8"))
@@ -238,7 +238,7 @@ def main() -> None:
                 print(summarize(log))
             time.sleep(sc.get("pause", 2))
     finally:
-        open_url("openwhisper://voicetest/end")
+        open_url("jarvis://voicetest/end")
         subprocess.run(["defaults", "delete", DOMAIN, "voiceTestMode"], check=False, capture_output=True)
     passed = sum(ok for _, ok, _ in results)
     print(f"\n{passed}/{len(results)} geçti")

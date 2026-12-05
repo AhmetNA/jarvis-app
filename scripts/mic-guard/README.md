@@ -2,7 +2,7 @@
 
 Controls the macOS system-default microphone when Bluetooth earbuds are connected.
 
-OpenWhisper's automatic input mode does not depend on this helper: it selects a
+Jarvis's automatic input mode does not depend on this helper: it selects a
 connected headset input directly at the start of a recording and otherwise uses
 the built-in Mac microphone. This helper remains optional and affects other apps
 that follow the macOS system default.
@@ -24,7 +24,7 @@ time they reconnect**, so the problem keeps coming back.
 
 A launchd agent that, **only when the buds newly connect** and macOS grabs them
 as the system mic, switches the system input back to the MacBook mic. It does
-not change OpenWhisper's direct automatic device selection, but it does change
+not change Jarvis's direct automatic device selection, but it does change
 the system default used by other applications.
 
 Requires [`switchaudio-osx`](https://github.com/deweller/switchaudio-osx):
@@ -42,14 +42,14 @@ cp mic-guard.sh ~/.local/bin/mic-guard.sh
 chmod +x ~/.local/bin/mic-guard.sh
 
 # 2. launch agent (edit the plist path if your username differs)
-cp com.openwhisper.micguard.plist ~/Library/LaunchAgents/
-launchctl load ~/Library/LaunchAgents/com.openwhisper.micguard.plist
+cp com.jarvis.micguard.plist ~/Library/LaunchAgents/
+launchctl load ~/Library/LaunchAgents/com.jarvis.micguard.plist
 ```
 
 Disable anytime:
 
 ```bash
-launchctl unload ~/Library/LaunchAgents/com.openwhisper.micguard.plist
+launchctl unload ~/Library/LaunchAgents/com.jarvis.micguard.plist
 ```
 
 ## Handy aliases (optional, add to `~/.zshrc`)

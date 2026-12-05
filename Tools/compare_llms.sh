@@ -16,20 +16,20 @@ cd "$(dirname "$0")/.."
 MODELS=("$@")
 [ ${#MODELS[@]} -eq 0 ] && MODELS=(gemma4:e4b-it-qat ministral-3:3b ministral-3:8b granite4.2:8b lfm2.5:8b)
 
-OUT="${TMPDIR:-/tmp}/openwhisper-evals"
+OUT="${TMPDIR:-/tmp}/jarvis-evals"
 mkdir -p "$OUT"
 echo "==> Building eval tools"
 swiftc Tools/CleanupEval/main.swift Tools/SpotifyEval/Stubs.swift \
-    OpenWhisper/Core/Correction/LLMCleanup.swift OpenWhisper/Core/Correction/GlossaryStore.swift \
-    OpenWhisper/Core/Correction/MisheardWordDetector.swift OpenWhisper/Core/Transcription/TranscriptSanitizer.swift \
+    Jarvis/Core/Correction/LLMCleanup.swift Jarvis/Core/Correction/GlossaryStore.swift \
+    Jarvis/Core/Correction/MisheardWordDetector.swift Jarvis/Core/Transcription/TranscriptSanitizer.swift \
     -o "$OUT/cleanup_eval"
 swiftc Tools/SpotifyEval/main.swift Tools/SpotifyEval/Stubs.swift \
-    OpenWhisper/Core/Integrations/Spotify/SpotifyManager.swift OpenWhisper/Core/Integrations/Spotify/SpotifyController.swift \
-    OpenWhisper/Core/Integrations/Spotify/SpotifyWebAPI.swift OpenWhisper/Core/Integrations/Spotify/SpotifyRequestParser.swift \
-    OpenWhisper/Core/Correction/LLMCleanup.swift OpenWhisper/Core/Correction/GlossaryStore.swift \
-    OpenWhisper/Core/Media/SystemVolume.swift OpenWhisper/Core/Media/AudioDucker.swift \
-    OpenWhisper/Core/Correction/MisheardWordDetector.swift OpenWhisper/Core/LLM/SetFitDecider.swift \
-    OpenWhisper/Core/Transcription/TranscriptSanitizer.swift -o "$OUT/spotify_eval"
+    Jarvis/Core/Integrations/Spotify/SpotifyManager.swift Jarvis/Core/Integrations/Spotify/SpotifyController.swift \
+    Jarvis/Core/Integrations/Spotify/SpotifyWebAPI.swift Jarvis/Core/Integrations/Spotify/SpotifyRequestParser.swift \
+    Jarvis/Core/Correction/LLMCleanup.swift Jarvis/Core/Correction/GlossaryStore.swift \
+    Jarvis/Core/Media/SystemVolume.swift Jarvis/Core/Media/AudioDucker.swift \
+    Jarvis/Core/Correction/MisheardWordDetector.swift Jarvis/Core/LLM/SetFitDecider.swift \
+    Jarvis/Core/Transcription/TranscriptSanitizer.swift -o "$OUT/spotify_eval"
 
 SUMMARY="$OUT/summary-$(date +%Y%m%d-%H%M%S).txt"
 REAL="$OUT/real_transcripts.txt"

@@ -1,13 +1,13 @@
 #!/bin/bash
 # One-time install of Jarvis's English voice, Piper Jarvis (Settings › Sesli cevap). Run again
 # after editing requirements.txt. Creates its own small Python 3.12 venv in
-# ~/Library/Application Support/OpenWhisper/tts-piper and downloads the model (~63 MB) into the
+# ~/Library/Application Support/Jarvis/tts-piper and downloads the model (~63 MB) into the
 # Hugging Face cache. build.sh keeps server.py there up to date; it never touches the venv.
-# Remove everything with: rm -rf "$HOME/Library/Application Support/OpenWhisper/tts-piper"
+# Remove everything with: rm -rf "$HOME/Library/Application Support/Jarvis/tts-piper"
 set -e
 cd "$(dirname "$0")"
 
-DEST="$HOME/Library/Application Support/OpenWhisper/tts-piper"
+DEST="$HOME/Library/Application Support/Jarvis/tts-piper"
 mkdir -p "$DEST"
 
 if ! command -v uv >/dev/null; then

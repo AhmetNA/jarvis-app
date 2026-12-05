@@ -1,0 +1,59 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleDevelopmentRegion</key>
+	<string>tr</string>
+	<key>CFBundleDisplayName</key>
+	<string>Jarvis</string>
+	<key>CFBundleExecutable</key>
+	<string>Jarvis</string>
+	<key>CFBundleIconFile</key>
+	<string>AppIcon</string>
+	<key>CFBundleIdentifier</key>
+	<string>com.jarvis.app</string>
+	<key>CFBundleName</key>
+	<string>Jarvis</string>
+	<key>CFBundlePackageType</key>
+	<string>APPL</string>
+	<key>CFBundleShortVersionString</key>
+	<string>1.0.0</string>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>com.jarvis.app</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>jarvis</string>
+			</array>
+		</dict>
+	</array>
+	<key>CFBundleVersion</key>
+	<string>1</string>
+	<key>LSMinimumSystemVersion</key>
+	<string>14.2</string>
+	<key>LSUIElement</key>
+	<true/>
+	<key>NSAppleEventsUsageDescription</key>
+	<string>Jarvis needs to control Spotify to play, pause and search music, System Events to switch dark mode, and Mail to count, read and open your mail, with your voice.</string>
+	<key>NSAudioCaptureUsageDescription</key>
+	<string>Jarvis, müzik çalarken seni duyabilmek için Mac'in çaldığı sesi mikrofondan çıkarır. Bu ses kaydedilmez.</string>
+	<key>NSBluetoothAlwaysUsageDescription</key>
+	<string>Jarvis sesli komutla Bluetooth'u açıp kapatmak ve kulaklığı bağlamak ya da bağlantısını kesmek için Bluetooth erişimi ister.</string>
+	<key>NSCalendarsFullAccessUsageDescription</key>
+	<string>Jarvis "bugün ne var" dediğinizde günün takvim etkinliklerini özetlemek için takviminizi okur.</string>
+	<key>NSCalendarsUsageDescription</key>
+	<string>Jarvis "bugün ne var" dediğinizde günün takvim etkinliklerini özetlemek için takviminizi okur.</string>
+	<key>NSContactsUsageDescription</key>
+	<string>Jarvis "Ali ne yazdı" dediğinizde söylediğiniz ismin WhatsApp sohbetini bulmak için kişilerinize bakar. Kişiler bilgisayardan çıkmaz.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Jarvis needs microphone access to transcribe your speech to text.</string>
+	<key>NSRemindersFullAccessUsageDescription</key>
+	<string>Jarvis needs full access to Apple Reminders to create reminders from your voice commands.</string>
+	<key>NSRemindersUsageDescription</key>
+	<string>Jarvis needs access to Apple Reminders to create reminders from your voice commands.</string>
+	<key>NSScreenCaptureUsageDescription</key>
+	<string>Jarvis bilgisayarda çalan sesi mikrofona gerek kalmadan yazıya dökmek için sistem sesi erişimi ister. Görüntü kaydetmez.</string>
+</dict>
+</plist>

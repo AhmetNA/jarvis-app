@@ -14,7 +14,7 @@ Komutlar, metin temizleme, SetFit kararları ve wake kontrolü her zaman yerelde
    - Seçilen model kısa bir mesajla denenir.
    - Sohbet isteğini reddeden, boş dönen ya da 1,5 sn'den geç başlayan model için uyarı çıkar.
 
-Adres UserDefaults'ta `cloudLLMAddress`, model `cloudChatModel` altında durur. Anahtar Keychain'de `com.openwhisper.app.llm` / `cloud.api_key` altında saklanır.
+Adres UserDefaults'ta `cloudLLMAddress`, model `cloudChatModel` altında durur. Anahtar Keychain'de `com.jarvis.app.llm` / `cloud.api_key` altında saklanır.
 
 ## Davranış
 

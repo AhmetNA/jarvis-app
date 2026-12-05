@@ -1,12 +1,12 @@
 #!/bin/bash
 # One-time install of the alternative speech model (Qwen3-ASR 1.7B on MLX). Run again after
-# editing requirements.txt. Creates a Python 3.12 venv in ~/Library/Application Support/OpenWhisper/asr
+# editing requirements.txt. Creates a Python 3.12 venv in ~/Library/Application Support/Jarvis/asr
 # and downloads the model (~2.5 GB) into the Hugging Face cache. build.sh keeps server.py there
 # up to date; it never touches the venv.
 set -e
 cd "$(dirname "$0")"
 
-DEST="$HOME/Library/Application Support/OpenWhisper/asr"
+DEST="$HOME/Library/Application Support/Jarvis/asr"
 mkdir -p "$DEST"
 
 if ! command -v uv >/dev/null; then

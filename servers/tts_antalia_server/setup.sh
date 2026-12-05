@@ -1,14 +1,14 @@
 #!/bin/bash
 # Experimental, compare-only: installs Antalia-1 (PatientDesk's open Turkish TTS) so
 # `scripts/tts-compare/compare.py antalia` can read the test sentences with it. The app doesn't
-# use it. Everything goes into ~/Library/Application Support/OpenWhisper/tts-antalia: its own
+# use it. Everything goes into ~/Library/Application Support/Jarvis/tts-antalia: its own
 # Python 3.12 venv (PyTorch), the Antalia code, the pinned BigVGAN source, and on first run the
 # weights (~1.2 GB model + ~0.45 GB vocoder) in the Hugging Face cache.
-# Remove everything with: rm -rf "$HOME/Library/Application Support/OpenWhisper/tts-antalia"
+# Remove everything with: rm -rf "$HOME/Library/Application Support/Jarvis/tts-antalia"
 set -e
 cd "$(dirname "$0")"
 
-DEST="$HOME/Library/Application Support/OpenWhisper/tts-antalia"
+DEST="$HOME/Library/Application Support/Jarvis/tts-antalia"
 BIGVGAN_COMMIT=7d2b454564a6c7d014227f635b7423881f14bdac
 mkdir -p "$DEST"
 

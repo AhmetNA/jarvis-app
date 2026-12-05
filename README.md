@@ -21,7 +21,7 @@ Your microphone audio and transcript stay on your Mac during normal dictation. O
 
 - **Local transcription:** Whisper runs on-device through Core ML and the Neural Engine.
 - **Extensible local STT providers:** providers are discovered from bundled JSON manifests and
-  `~/Library/Application Support/OpenWhisper/STTProviders`. A provider bridge only needs to accept
+  `~/Library/Application Support/Jarvis/STTProviders`. A provider bridge only needs to accept
   `--check` / `--transcribe <wav>` and return JSON, so adding a compatible ASR does not require a
   Swift model-specific integration.
 - **Natural dictation:** hold `Fn` / `Globe`, speak, and release to paste text at the cursor.
@@ -86,8 +86,8 @@ Ollama should be available at `http://localhost:11434` while Jarvis is running.
 ### 3. Build and install Jarvis
 
 ```bash
-git clone https://github.com/AhmetNA/openwhisper-app.git
-cd openwhisper-app
+git clone https://github.com/AhmetNA/jarvis-app.git
+cd jarvis-app
 bash build.sh
 ```
 
@@ -100,10 +100,10 @@ open build/Jarvis.app
 
 ### One-line update/install
 
-After the repository is public, the following command clones or updates `~/.openwhisper`, builds the app, and installs it:
+After the repository is public, the following command clones or updates `~/.jarvis`, builds the app, and installs it:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/AhmetNA/openwhisper-app/main/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/AhmetNA/jarvis-app/main/install.sh | bash
 ```
 
 ## First launch permissions
@@ -173,7 +173,7 @@ The menu-bar settings panel includes:
 Place a provider manifest and its bridge script in:
 
 ```text
-~/Library/Application Support/OpenWhisper/STTProviders/
+~/Library/Application Support/Jarvis/STTProviders/
 ```
 
 The manifest must contain `schemaVersion`, `id`, `displayName`, `bridge`, `supportedLanguages`,
@@ -215,7 +215,7 @@ their server live in the parent project's `decision_model/` folder (not in this 
 ### Spoken replies
 
 Pick a voice in **Settings › Sesli cevap**. Each local voice installs once into
-`~/Library/Application Support/OpenWhisper/` with its own venv; `build.sh` keeps the server
+`~/Library/Application Support/Jarvis/` with its own venv; `build.sh` keeps the server
 scripts up to date afterwards.
 
 | Voice | Language | Install |
@@ -252,8 +252,8 @@ brew install switchaudio-osx
 mkdir -p "$HOME/.local/bin" "$HOME/Library/LaunchAgents"
 cp scripts/mic-guard/mic-guard.sh "$HOME/.local/bin/mic-guard.sh"
 chmod +x "$HOME/.local/bin/mic-guard.sh"
-cp scripts/mic-guard/com.openwhisper.micguard.plist "$HOME/Library/LaunchAgents/"
-launchctl bootstrap "gui/$(id -u)" "$HOME/Library/LaunchAgents/com.openwhisper.micguard.plist"
+cp scripts/mic-guard/com.jarvis.micguard.plist "$HOME/Library/LaunchAgents/"
+launchctl bootstrap "gui/$(id -u)" "$HOME/Library/LaunchAgents/com.jarvis.micguard.plist"
 ```
 
 Edit the device names at the top of `mic-guard.sh` for your own earbuds and built-in microphone.
@@ -261,18 +261,18 @@ Edit the device names at the top of `mic-guard.sh` for your own earbuds and buil
 ## Development
 
 ```bash
-cd openwhisper-app
+cd jarvis-app
 swift build
-swift run OpenWhisper
+swift run Jarvis
 ```
 
 Build artifacts, downloaded Whisper models, and local runtime data are intentionally ignored by Git.
 
 | Folder | Contents |
 |---|---|
-| `OpenWhisper/App` | App entry point and `AppState` |
-| `OpenWhisper/Core` | Features, grouped by topic: `Audio`, `Wake`, `Transcription`, `Correction`, `Commands`, `Jarvis`, `Voice`, `Integrations`, … |
-| `OpenWhisper/UI` | SwiftUI views and windows |
+| `Jarvis/App` | App entry point and `AppState` |
+| `Jarvis/Core` | Features, grouped by topic: `Audio`, `Wake`, `Transcription`, `Correction`, `Commands`, `Jarvis`, `Voice`, `Integrations`, … |
+| `Jarvis/UI` | SwiftUI views and windows |
 | `Tests/` | Unit tests |
 | `servers/` | Optional local Python model servers (TTS voices, Qwen3-ASR, Damga), each with its own `setup.sh` |
 | `scripts/`, `Tools/` | Helper scripts and evaluation harnesses |
@@ -322,7 +322,7 @@ permission dependency. The bridge uses private MediaRemote APIs and is disabled 
 builds; if unavailable it fails without sending a blind play/pause toggle.
 
 CoreAudio reports running output IO, which can include a silent stream. Such apps can be
-excluded with `defaults write com.openwhisper.app mediaActivityIgnoredApps -array com.example.app`.
+excluded with `defaults write com.jarvis.app mediaActivityIgnoredApps -array com.example.app`.
 On macOS 14.0–14.1 the fallback checks default output device activity and cannot exclude
 individual processes.
 
@@ -335,7 +335,7 @@ translation path; dynamic Turkish replies require Ollama.
 
 Phonon uses `ptts==0.4.0`, CPU Q8 weights and the bundled default voice from
 `gradium/phonon-31m-en` at revision `52433c46975bfa13144c56204c9f4ee1c5b148aa`.
-It loads only local files from `~/Library/Application Support/OpenWhisper/tts-phonon/model`.
+It loads only local files from `~/Library/Application Support/Jarvis/tts-phonon/model`.
 No Gradium account or API key is needed. The model is Apache-2.0; runtime code is
 MIT/Apache-2.0. See [upstream](https://github.com/gradium-ai/xn-ptts).
 

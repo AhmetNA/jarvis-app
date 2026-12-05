@@ -52,8 +52,8 @@ Uygulama deposundan:
 ```bash
 bash servers/damga_server/setup.sh
 bash build.sh
-"$HOME/Library/Application Support/OpenWhisper/damga/.venv/bin/python" servers/damga_server/evaluate.py --out /tmp/damga-results.json
-DAMGA_TEST_INSTALL="$HOME/Library/Application Support/OpenWhisper/damga" swift test --filter DamgaNormalizerTests
+"$HOME/Library/Application Support/Jarvis/damga/.venv/bin/python" servers/damga_server/evaluate.py --out /tmp/damga-results.json
+DAMGA_TEST_INSTALL="$HOME/Library/Application Support/Jarvis/damga" swift test --filter DamgaNormalizerTests
 ```
 
 `DAMGA_INSTALL_DIR` ile kurulumu geçici bir dizine yönlendirmek de mümkün. Gerçek native runtime, Swift HTTP bağlantısı üzerinden ayrıca sınandı; bozuk yanıt, boş yanıt, eksik kurulum, zaman aşımı, yeniden başlatma ve istek sırasında kapatma testleri de geçti.

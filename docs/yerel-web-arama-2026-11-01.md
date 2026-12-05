@@ -2,7 +2,7 @@
 
 ## Neden
 
-`/tmp/openwhisper.log` içindeki 13:09:29 yerel yanıtı, “2026 Dünya Kupası'nı kim kazandı?” sorusuna arama yapmadan “henüz oynanmadı” dedi. 13:09:49 bulut yolu ise Exa araması yaptı. `JarvisChat` yalnızca bulut istemcisine Exa anahtarı veriyordu; yerel modele internete erişemediğini belirten sistem mesajı gönderiliyordu.
+`/tmp/jarvis.log` içindeki 13:09:29 yerel yanıtı, “2026 Dünya Kupası'nı kim kazandı?” sorusuna arama yapmadan “henüz oynanmadı” dedi. 13:09:49 bulut yolu ise Exa araması yaptı. `JarvisChat` yalnızca bulut istemcisine Exa anahtarı veriyordu; yerel modele internete erişemediğini belirten sistem mesajı gönderiliyordu.
 
 ## Değişiklik
 

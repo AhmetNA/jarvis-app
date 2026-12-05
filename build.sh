@@ -1,25 +1,47 @@
 #!/bin/bash
-# Build Jarvis (OpenWhisper target) and package into .app bundle cleanly
+# Build Jarvis and package into .app bundle cleanly
 set -e
 
 cd "$(dirname "$0")"
 
 echo "==> Cleaning old build artifacts and processes..."
-pkill -9 -x OpenWhisper 2>/dev/null || true
+pkill -9 -x Jarvis 2>/dev/null || true
 rm -rf build
 
-echo "==> Building OpenWhisper via SwiftPM..."
+# One-time move from the app's old name (OpenWhisper): data folder, logs, settings.
+# Keychain items move inside the app on first launch (KeychainMigration).
+OLD_SUPPORT="$HOME/Library/Application Support/OpenWhisper"
+NEW_SUPPORT="$HOME/Library/Application Support/Jarvis"
+if [ -d "$OLD_SUPPORT" ] && [ ! -e "$NEW_SUPPORT" ]; then
+    echo "==> Moving $OLD_SUPPORT to $NEW_SUPPORT..."
+    pkill -9 -x OpenWhisper 2>/dev/null || true
+    pkill -f "Application Support/OpenWhisper" 2>/dev/null || true
+    sleep 1
+    mv "$OLD_SUPPORT" "$NEW_SUPPORT"
+    # venv scripts carry the folder's absolute path in their shebangs.
+    grep -rlI --null "Application Support/OpenWhisper" "$NEW_SUPPORT"/*/.venv/bin "$NEW_SUPPORT"/*/.venv/pyvenv.cfg 2>/dev/null \
+        | xargs -0 perl -pi -e 's{Application Support/OpenWhisper}{Application Support/Jarvis}g' 2>/dev/null || true
+fi
+if [ -d "$HOME/Library/Logs/OpenWhisper" ] && [ ! -e "$HOME/Library/Logs/Jarvis" ]; then
+    mv "$HOME/Library/Logs/OpenWhisper" "$HOME/Library/Logs/Jarvis"
+fi
+if defaults read com.openwhisper.app >/dev/null 2>&1 && ! defaults read com.jarvis.app >/dev/null 2>&1; then
+    echo "==> Copying settings from com.openwhisper.app to com.jarvis.app..."
+    defaults export com.openwhisper.app - | defaults import com.jarvis.app -
+fi
+
+echo "==> Building Jarvis via SwiftPM..."
 swift build -c release
 
 BIN_DIR="$(swift build -c release --show-bin-path)"
 APP_BUNDLE="build/Jarvis.app"
 APP_DIR="$APP_BUNDLE/Contents"
-EXEC_SRC="$BIN_DIR/OpenWhisper"
-BUNDLE_SRC="$BIN_DIR/OpenWhisper_OpenWhisper.bundle"
+EXEC_SRC="$BIN_DIR/Jarvis"
+BUNDLE_SRC="$BIN_DIR/Jarvis_Jarvis.bundle"
 
 # Create the app bundle layout
 mkdir -p "$APP_DIR/MacOS" "$APP_DIR/Resources"
-cp "OpenWhisper/Info.plist" "$APP_DIR/Info.plist"
+cp "Jarvis/Info.plist" "$APP_DIR/Info.plist"
 
 # DeepFilterNet 3 (libdf.dylib, capi build) — vendored native library + model. The dylib's
 # install name is @rpath/libdf.dylib and the executable already carries an @loader_path rpath
@@ -42,12 +64,12 @@ cp Vendor/WebRTCAEC/LICENSE.abseil "$AEC_NOTICE_DIR/Abseil-LICENSE.txt"
 cp servers/tts_ahenk_server/NOTICE.md "$AEC_NOTICE_DIR/Ahenk-Cep-NOTICE.md"
 
 # Copy executable
-cp "$EXEC_SRC" "$APP_DIR/MacOS/OpenWhisper"
+cp "$EXEC_SRC" "$APP_DIR/MacOS/Jarvis"
 # SwiftPM stamps the binary with sdk == deployment target (14.2), which makes macOS
 # run it in compatibility mode and disables Liquid Glass. Re-stamp with the real SDK.
 SDK_VERSION="$(xcrun --sdk macosx --show-sdk-version)"
 xcrun vtool -set-build-version macos 14.2 "$SDK_VERSION" -replace \
-    -output "$APP_DIR/MacOS/OpenWhisper" "$APP_DIR/MacOS/OpenWhisper"
+    -output "$APP_DIR/MacOS/Jarvis" "$APP_DIR/MacOS/Jarvis"
 cp "$DF_LIB_SRC" "$APP_DIR/MacOS/libdf.dylib"
 
 # Copy resource bundle if exists
@@ -56,11 +78,11 @@ if [ -d "$BUNDLE_SRC" ]; then
 fi
 
 # Interface strings (Ayarlar › Arayüz dili). Text("…") looks them up in the main bundle,
-# not in SwiftPM's resource bundle, so they live outside OpenWhisper/Resources.
+# not in SwiftPM's resource bundle, so they live outside Jarvis/Resources.
 cp -R Localization/*.lproj "$APP_DIR/Resources/"
 
 # Copy app icon and set in Info.plist
-cp "OpenWhisper/Resources/AppIcon.icns" "$APP_DIR/Resources/AppIcon.icns" 2>/dev/null || true
+cp "Jarvis/Resources/AppIcon.icns" "$APP_DIR/Resources/AppIcon.icns" 2>/dev/null || true
 /usr/libexec/PlistBuddy -c "Delete :CFBundleIconFile" "$APP_DIR/Info.plist" 2>/dev/null || true
 /usr/libexec/PlistBuddy -c "Add :CFBundleIconFile string AppIcon" "$APP_DIR/Info.plist"
 
@@ -84,12 +106,12 @@ fi
 
 echo "==> Signing with '$SIGNING_IDENTITY'..."
 codesign --force --deep --options runtime \
-    --entitlements OpenWhisper/OpenWhisper.entitlements \
+    --entitlements Jarvis/Jarvis.entitlements \
     --sign "$SIGNING_IDENTITY" "$APP_BUNDLE"
 
 # Local voice for spoken replies (OmniVoice): keep the installed server script and reference
 # voice in sync with the repo. The Python venv itself comes from servers/tts_server/setup.sh (once).
-TTS_DEST="$HOME/Library/Application Support/OpenWhisper/tts"
+TTS_DEST="$HOME/Library/Application Support/Jarvis/tts"
 if [ -x "$TTS_DEST/.venv/bin/python" ]; then
     cp servers/tts_server/server.py servers/tts_server/jarvis_ref.wav "$TTS_DEST/"
     echo "==> Updated local voice server in $TTS_DEST"
@@ -99,14 +121,14 @@ fi
 
 # Experimental local voice (Settings › Sesli cevap › EMA Lightning): keep the installed server
 # script in sync. The venv and the model come from servers/tts_ema_server/setup.sh (once).
-EMA_DEST="$HOME/Library/Application Support/OpenWhisper/tts-ema"
+EMA_DEST="$HOME/Library/Application Support/Jarvis/tts-ema"
 if [ -x "$EMA_DEST/.venv/bin/python" ]; then
     cp servers/tts_ema_server/server.py "$EMA_DEST/"
     echo "==> Updated EMA Lightning server in $EMA_DEST"
 fi
 
 # Ahenk Cep's isolated runtime is installed once by its setup.sh.
-AHENK_DEST="$HOME/Library/Application Support/OpenWhisper/tts-ahenk"
+AHENK_DEST="$HOME/Library/Application Support/Jarvis/tts-ahenk"
 if [ -x "$AHENK_DEST/.venv/bin/python" ]; then
     cp servers/tts_ahenk_server/server.py servers/tts_ahenk_server/NOTICE.md "$AHENK_DEST/"
 fi
@@ -114,7 +136,7 @@ fi
 # Default local voice (Settings › Sesli cevap › Pocket TTS): keep the installed server
 # script and the Jarvis reference in sync. The venv and the model come from
 # servers/tts_pocket_server/setup.sh (once).
-POCKET_DEST="$HOME/Library/Application Support/OpenWhisper/tts-pocket"
+POCKET_DEST="$HOME/Library/Application Support/Jarvis/tts-pocket"
 if [ -x "$POCKET_DEST/.venv/bin/python" ]; then
     cp servers/tts_pocket_server/server.py servers/tts_server/jarvis_ref.wav "$POCKET_DEST/"
     echo "==> Updated Pocket TTS server in $POCKET_DEST"
@@ -124,21 +146,21 @@ fi
 
 # English voice (Settings › Sesli cevap › Piper Jarvis): keep the installed server script in
 # sync. The venv and the model come from servers/tts_piper_server/setup.sh (once).
-PIPER_DEST="$HOME/Library/Application Support/OpenWhisper/tts-piper"
+PIPER_DEST="$HOME/Library/Application Support/Jarvis/tts-piper"
 if [ -x "$PIPER_DEST/.venv/bin/python" ]; then
     cp servers/tts_piper_server/server.py "$PIPER_DEST/"
     echo "==> Updated Piper Jarvis server in $PIPER_DEST"
 fi
 
 # Optional offline English Phonon voice.
-PHONON_DEST="$HOME/Library/Application Support/OpenWhisper/tts-phonon"
+PHONON_DEST="$HOME/Library/Application Support/Jarvis/tts-phonon"
 if [ -x "$PHONON_DEST/.venv/bin/python" ]; then
     cp servers/tts_phonon_server/server.py "$PHONON_DEST/"
     echo "==> Updated Phonon server in $PHONON_DEST"
 fi
 
 # Optional offline Turkish Supertonic 3 voice.
-SUPERTONIC_DEST="$HOME/Library/Application Support/OpenWhisper/tts-supertonic"
+SUPERTONIC_DEST="$HOME/Library/Application Support/Jarvis/tts-supertonic"
 if [ -x "$SUPERTONIC_DEST/.venv/bin/python" ]; then
     cp servers/tts_supertonic_server/server.py "$SUPERTONIC_DEST/"
     echo "==> Updated Supertonic server in $SUPERTONIC_DEST"
@@ -146,14 +168,14 @@ fi
 
 # Alternative speech model (Settings › Konuşma modeli › Qwen3-ASR): keep the installed server
 # script in sync. The venv and the model come from servers/asr_server/setup.sh (once).
-ASR_DEST="$HOME/Library/Application Support/OpenWhisper/asr"
+ASR_DEST="$HOME/Library/Application Support/Jarvis/asr"
 if [ -x "$ASR_DEST/.venv/bin/python" ]; then
     cp servers/asr_server/server.py "$ASR_DEST/"
     echo "==> Updated Qwen3-ASR server in $ASR_DEST"
 fi
 
 # Optional final-output Turkish ITN. setup.sh installs the pinned native runtime once.
-DAMGA_DEST="$HOME/Library/Application Support/OpenWhisper/damga"
+DAMGA_DEST="$HOME/Library/Application Support/Jarvis/damga"
 if [ -x "$DAMGA_DEST/.venv/bin/python" ]; then
     cp servers/damga_server/server.py "$DAMGA_DEST/"
     echo "==> Updated Damga server in $DAMGA_DEST"
@@ -161,7 +183,7 @@ fi
 
 # SetFit decision models (Settings › Karar motoru): keep the installed server script in sync.
 # The venv and the trained models come from decision_model/install.sh (retrain.sh runs it).
-DECIDER_DEST="$HOME/Library/Application Support/OpenWhisper/decider"
+DECIDER_DEST="$HOME/Library/Application Support/Jarvis/decider"
 if [ -x "$DECIDER_DEST/.venv/bin/python" ]; then
     # main may predate the shared encoder installation. Never replace its server with
     # a legacy-only server, which silently loads five encoders instead of the chosen one.
@@ -178,8 +200,7 @@ fi
 install_app() {
     if [ "${SKIP_INSTALL:-}" != "1" ]; then
         echo "==> Installing to /Applications..."
-        # The app was called OpenWhisper before; drop that copy so only one is installed.
-        rm -rf /Applications/OpenWhisper.app /Applications/Jarvis.app
+        rm -rf /Applications/Jarvis.app
         cp -R "$APP_BUNDLE" /Applications/
         echo "  Installed at /Applications/Jarvis.app"
 

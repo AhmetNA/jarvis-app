@@ -2,7 +2,7 @@
 # Optional CPU-only Turkish ITN. No ASR/TTS model or Pynini is installed.
 set -euo pipefail
 cd "$(dirname "$0")"
-DEST="${DAMGA_INSTALL_DIR:-$HOME/Library/Application Support/OpenWhisper/damga}"
+DEST="${DAMGA_INSTALL_DIR:-$HOME/Library/Application Support/Jarvis/damga}"
 command -v uv >/dev/null || { echo "uv gerekli: brew install uv"; exit 1; }
 mkdir -p "$DEST"
 uv venv --allow-existing --python 3.12 "$DEST/.venv"

@@ -3,7 +3,7 @@
 import PackageDescription
 
 let package = Package(
-    name: "OpenWhisper",
+    name: "Jarvis",
     platforms: [
         .macOS("14.2")
     ],
@@ -22,7 +22,7 @@ let package = Package(
             path: "Vendor/WebRTCAEC"
         ),
         .executableTarget(
-            name: "OpenWhisper",
+            name: "Jarvis",
             dependencies: [
                 .product(name: "WhisperKit", package: "argmax-oss-swift"),
                 .product(name: "FluidAudio", package: "FluidAudio"),
@@ -30,8 +30,8 @@ let package = Package(
                 "CDeepFilter",
                 "CWebRTCAEC",
             ],
-            path: "OpenWhisper",
-            exclude: ["Info.plist", "OpenWhisper.entitlements"],
+            path: "Jarvis",
+            exclude: ["Info.plist", "Jarvis.entitlements"],
             resources: [
                 .process("Resources"),
                 .copy("Models/smart_turn.mlmodelc"),
@@ -53,8 +53,8 @@ let package = Package(
             ]
         ),
         .testTarget(
-            name: "OpenWhisperTests",
-            dependencies: ["OpenWhisper"],
+            name: "JarvisTests",
+            dependencies: ["Jarvis"],
             resources: [.copy("Fixtures")]
         ),
     ]

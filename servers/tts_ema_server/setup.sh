@@ -1,13 +1,13 @@
 #!/bin/bash
 # One-time install of the experimental EMA Lightning voice (Settings › Sesli cevap). Run again
 # after editing requirements.txt. Creates its own Python 3.12 venv in
-# ~/Library/Application Support/OpenWhisper/tts-ema (kept apart from OmniVoice's MLX venv) and
+# ~/Library/Application Support/Jarvis/tts-ema (kept apart from OmniVoice's MLX venv) and
 # downloads the model (~34 MB) into the Hugging Face cache. build.sh keeps server.py there up to
 # date; it never touches the venv.
 set -e
 cd "$(dirname "$0")"
 
-DEST="$HOME/Library/Application Support/OpenWhisper/tts-ema"
+DEST="$HOME/Library/Application Support/Jarvis/tts-ema"
 mkdir -p "$DEST"
 
 if ! command -v uv >/dev/null; then

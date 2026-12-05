@@ -5,12 +5,12 @@ import Foundation
 // after changing SpotifyManager / SpotifyRequestParser or the cleanup model:
 //
 //   swiftc Tools/SpotifyEval/main.swift Tools/SpotifyEval/Stubs.swift \
-//     OpenWhisper/Core/Integrations/Spotify/SpotifyManager.swift OpenWhisper/Core/Integrations/Spotify/SpotifyController.swift \
-//     OpenWhisper/Core/Integrations/Spotify/SpotifyWebAPI.swift OpenWhisper/Core/Integrations/Spotify/SpotifyRequestParser.swift \
-//     OpenWhisper/Core/Correction/LLMCleanup.swift OpenWhisper/Core/Correction/GlossaryStore.swift \
-//     OpenWhisper/Core/Media/SystemVolume.swift OpenWhisper/Core/Media/AudioDucker.swift \
-//     OpenWhisper/Core/Correction/MisheardWordDetector.swift OpenWhisper/Core/LLM/SetFitDecider.swift \
-//     OpenWhisper/Core/Transcription/TranscriptSanitizer.swift -o /tmp/spotify_eval && /tmp/spotify_eval [-v] [model ...]   # "off" = Ollama unavailable
+//     Jarvis/Core/Integrations/Spotify/SpotifyManager.swift Jarvis/Core/Integrations/Spotify/SpotifyController.swift \
+//     Jarvis/Core/Integrations/Spotify/SpotifyWebAPI.swift Jarvis/Core/Integrations/Spotify/SpotifyRequestParser.swift \
+//     Jarvis/Core/Correction/LLMCleanup.swift Jarvis/Core/Correction/GlossaryStore.swift \
+//     Jarvis/Core/Media/SystemVolume.swift Jarvis/Core/Media/AudioDucker.swift \
+//     Jarvis/Core/Correction/MisheardWordDetector.swift Jarvis/Core/LLM/SetFitDecider.swift \
+//     Jarvis/Core/Transcription/TranscriptSanitizer.swift -o /tmp/spotify_eval && /tmp/spotify_eval [-v] [model ...]   # "off" = Ollama unavailable
 //
 // Nothing is sent to Spotify: only the decision is computed.
 

@@ -1,5 +1,5 @@
-#ifndef OPENWHISPER_WEBRTC_AEC_H
-#define OPENWHISPER_WEBRTC_AEC_H
+#ifndef JARVIS_WEBRTC_AEC_H
+#define JARVIS_WEBRTC_AEC_H
 
 #include <stddef.h>
 

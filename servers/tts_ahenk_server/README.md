@@ -3,7 +3,7 @@
 Run `bash servers/tts_ahenk_server/setup.sh` from app/, then select
 **Yerel — Ahenk Cep (Türkçe)** in Settings > Sesli cevap.
 The global default remains Pocket. Ahenk uses an isolated Python 3.12 environment
-at `~/Library/Application Support/OpenWhisper/tts-ahenk`, port 8776,
+at `~/Library/Application Support/Jarvis/tts-ahenk`, port 8776,
 CPU with two threads, 16 steps, CFG 2, seed 0, speed 1, neutral style.
 The installed weights and inference module are pinned; runtime does not download files.
 Output: 48 kHz mono 16-bit WAV. It has one synthetic female Turkish voice, no cloning.

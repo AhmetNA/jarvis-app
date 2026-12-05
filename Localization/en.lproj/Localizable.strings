@@ -49,7 +49,7 @@
 "Konuşma modeli" = "Speech model";
 "Ek konuşma sağlayıcıları" = "Extra speech providers";
 "Onaylarsanız bu yorumlayıcı Jarvis'in mikrofon ve erişilebilirlik izinleriyle çalışır." = "If you approve, this interpreter runs with Jarvis's microphone and accessibility permissions.";
-"Güvenlik kontrolünden geçemediği için çalıştırılamaz. Ayrıntı: /tmp/openwhisper.log" = "Can't run because it failed the security check. Details: /tmp/openwhisper.log";
+"Güvenlik kontrolünden geçemediği için çalıştırılamaz. Ayrıntı: /tmp/jarvis.log" = "Can't run because it failed the security check. Details: /tmp/jarvis.log";
 "Çalıştırmaya izin ver" = "Allow to run";
 "%@ onay bekliyor" = "%@ is waiting for approval";
 "%@ reddedildi" = "%@ was rejected";

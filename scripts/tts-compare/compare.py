@@ -2,7 +2,7 @@
 """Compare Jarvis's TTS models by ear: reads fixed Turkish test sentences aloud, no mic needed.
 
 For each engine it uses the running local server (or starts it from the app's install in
-~/Library/Application Support/OpenWhisper), times every sentence, saves the WAVs and plays
+~/Library/Application Support/Jarvis), times every sentence, saves the WAVs and plays
 them with `afplay`. Same HTTP protocol for all servers:
   GET /health -> {"ready": bool}   POST /speak {"text", "language"} -> audio/wav
 
@@ -25,7 +25,7 @@ import urllib.request
 import wave
 from pathlib import Path
 
-SUPPORT = Path.home() / "Library/Application Support/OpenWhisper"
+SUPPORT = Path.home() / "Library/Application Support/Jarvis"
 HERE = Path(__file__).resolve().parent
 
 ENGINES = {

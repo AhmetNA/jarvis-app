@@ -1,8 +1,8 @@
 """Whisper (what the app wrote at the time) vs Qwen3-ASR on your saved recordings.
 
-    "$HOME/Library/Application Support/OpenWhisper/asr/.venv/bin/python" Tools/compare_asr.py [OUT_TSV]
+    "$HOME/Library/Application Support/Jarvis/asr/.venv/bin/python" Tools/compare_asr.py [OUT_TSV]
 
-Needs servers/asr_server/setup.sh. For every recording in ~/Library/Application Support/OpenWhisper/Recordings
+Needs servers/asr_server/setup.sh. For every recording in ~/Library/Application Support/Jarvis/Recordings
 whose log has a `Raw:` line, transcribes the .caf with Qwen3-ASR (with and without the glossary
 as hotwords) and prints the three side by side with Qwen's speed. There is no reference text, so
 you judge which is right. Whisper heard the app's processed audio (noise filter, echo cancel),
@@ -17,11 +17,11 @@ import time
 from pathlib import Path
 
 os.environ.setdefault("HF_HUB_OFFLINE", "1")
-sys.path.insert(0, str(Path.home() / "Library/Application Support/OpenWhisper/asr"))
+sys.path.insert(0, str(Path.home() / "Library/Application Support/Jarvis/asr"))
 import server  # noqa: E402  the installed servers/asr_server/server.py
 
-RECORDINGS = Path.home() / "Library/Application Support/OpenWhisper/Recordings"
-GLOSSARY = Path.home() / "Library/Application Support/OpenWhisper/glossary.txt"
+RECORDINGS = Path.home() / "Library/Application Support/Jarvis/Recordings"
+GLOSSARY = Path.home() / "Library/Application Support/Jarvis/glossary.txt"
 out_tsv = Path(sys.argv[1]) if len(sys.argv) > 1 else None
 
 glossary = [l.strip() for l in GLOSSARY.read_text(encoding="utf-8").splitlines()
@@ -37,7 +37,7 @@ rows, same, qwen_ms, audio_s = [], 0, 0.0, 0.0
 for caf in sorted(RECORDINGS.glob("*.caf"), key=lambda p: p.stat().st_mtime):
     if ".partial" in caf.name or not caf.with_suffix(".log").exists():
         continue
-    match = re.search(r"\[OpenWhisper\] Raw: (.+)", caf.with_suffix(".log").read_text(encoding="utf-8", errors="replace"))
+    match = re.search(r"\[(?:Jarvis|OpenWhisper)\] Raw: (.+)", caf.with_suffix(".log").read_text(encoding="utf-8", errors="replace"))
     if not match:
         continue
     whisper = match.group(1).strip()

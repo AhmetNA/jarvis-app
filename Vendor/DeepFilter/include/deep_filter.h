@@ -1,7 +1,7 @@
 // Minimal hand-written header for libDF's C API (Rikorose/DeepFilterNet, libDF/src/capi.rs).
 // Only the functions this app actually calls are declared.
-#ifndef OPENWHISPER_DEEP_FILTER_H
-#define OPENWHISPER_DEEP_FILTER_H
+#ifndef JARVIS_DEEP_FILTER_H
+#define JARVIS_DEEP_FILTER_H
 
 #include <stddef.h>
 

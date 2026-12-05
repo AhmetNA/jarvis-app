@@ -11,7 +11,7 @@ import urllib.error
 import urllib.request
 import wave
 
-installed = Path.home() / 'Library/Application Support/OpenWhisper/tts-phonon'
+installed = Path.home() / 'Library/Application Support/Jarvis/tts-phonon'
 with socket.socket() as s:
     s.bind(('127.0.0.1', 0))
     port = s.getsockname()[1]

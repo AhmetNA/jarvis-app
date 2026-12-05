@@ -1,6 +1,6 @@
 # WebRTC AEC3 bridge
 
-This directory contains the C bridge and arm64 static archive used by OpenWhisper's optional
+This directory contains the C bridge and arm64 static archive used by Jarvis's optional
 AEC3 linear echo-cancellation engine. It is built from `webrtc-audio-processing` v2.1 (WebRTC
 M131) and the bundled Abseil 20240722.0 fallback.
 

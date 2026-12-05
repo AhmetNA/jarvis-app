@@ -1,10 +1,10 @@
 #!/bin/bash
 # Jarvis — one-line install & update script
-# Usage: curl -fsSL https://raw.githubusercontent.com/AhmetNA/openwhisper-app/main/install.sh | bash
+# Usage: curl -fsSL https://raw.githubusercontent.com/AhmetNA/jarvis-app/main/install.sh | bash
 set -e
 
-REPO="https://github.com/AhmetNA/openwhisper-app.git"
-INSTALL_DIR="$HOME/.openwhisper"
+REPO="https://github.com/AhmetNA/jarvis-app.git"
+INSTALL_DIR="$HOME/.jarvis"
 
 echo "==> Jarvis installer"
 
@@ -20,7 +20,7 @@ if ! xcode-select -p &>/dev/null; then
 fi
 
 # Quit running instance
-pkill -x OpenWhisper 2>/dev/null && echo "==> Quit running Jarvis" || true
+pkill -x Jarvis 2>/dev/null && echo "==> Quit running Jarvis" || true
 
 # Clone or update
 if [ -d "$INSTALL_DIR/.git" ]; then
@@ -28,7 +28,7 @@ if [ -d "$INSTALL_DIR/.git" ]; then
     cd "$INSTALL_DIR"
     git pull --ff-only
 else
-    echo "==> Cloning OpenWhisper..."
+    echo "==> Cloning Jarvis..."
     rm -rf "$INSTALL_DIR"
     git clone "$REPO" "$INSTALL_DIR"
     cd "$INSTALL_DIR"

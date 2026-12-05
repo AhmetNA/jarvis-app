@@ -28,7 +28,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import numpy as np
 
 # 8-bit: same accuracy as bf16 in the soniqo benchmark, half the memory (~2.5 GB loaded).
-MODEL_ID = os.environ.get("OPENWHISPER_ASR_MODEL", "mlx-community/Qwen3-ASR-1.7B-8bit")
+MODEL_ID = os.environ.get("JARVIS_ASR_MODEL", "mlx-community/Qwen3-ASR-1.7B-8bit")
 LANGUAGES = {"tr": "Turkish", "en": "English", "de": "German", "fr": "French", "es": "Spanish"}
 MAX_HOTWORDS = 500
 

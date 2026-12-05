@@ -2,7 +2,7 @@
 # Installs a separate runtime and pinned Apache-2.0 Phonon 31m English model.
 set -euo pipefail
 cd "$(dirname "$0")"
-DEST="$HOME/Library/Application Support/OpenWhisper/tts-phonon"
+DEST="$HOME/Library/Application Support/Jarvis/tts-phonon"
 command -v uv >/dev/null || { echo 'uv is required'; exit 1; }
 mkdir -p "$DEST"
 uv venv --allow-existing --python 3.12 "$DEST/.venv"

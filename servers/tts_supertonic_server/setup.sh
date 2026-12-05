@@ -3,7 +3,7 @@
 # Model: FluidInference/supertonic-3-coreml, derived from Supertone/supertonic-3 (OpenRAIL-M).
 set -euo pipefail
 cd "$(dirname "$0")"
-DEST="$HOME/Library/Application Support/OpenWhisper/tts-supertonic"
+DEST="$HOME/Library/Application Support/Jarvis/tts-supertonic"
 command -v uv >/dev/null || { echo 'uv is required (brew install uv)'; exit 1; }
 mkdir -p "$DEST"
 uv venv --allow-existing --python 3.12 "$DEST/.venv"

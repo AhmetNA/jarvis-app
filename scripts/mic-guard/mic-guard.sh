@@ -1,6 +1,6 @@
 #!/bin/bash
 # mic-guard: when the OnePlus buds NEWLY connect and macOS auto-grabs them as the
-# system mic (HFP 16kHz, which breaks OpenWhisper + muffles playback), move the
+# system mic (HFP 16kHz, which breaks Jarvis + muffles playback), move the
 # input back to the MacBook mic. Only fires on absent->present transition, so it
 # will NOT fight a deliberate mid-session choice to use the buds as mic.
 SAS=/opt/homebrew/bin/SwitchAudioSource
