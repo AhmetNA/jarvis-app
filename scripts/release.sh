@@ -23,7 +23,8 @@ SKIP_INSTALL=1 bash build.sh
 
 # An ad-hoc signature changes with every build, so macOS would ask for the microphone and
 # accessibility permissions again after each update. Only a real signing identity keeps them.
-if ! codesign -dv "$APP" 2>&1 | grep -q '^Authority='; then
+SIGNATURE="$(codesign -dvv "$APP" 2>&1)"
+if ! grep -q '^Authority=' <<<"$SIGNATURE"; then
     echo "Error: $APP is ad-hoc signed. Install an Apple Development certificate (free Apple ID in Xcode)."
     exit 1
 fi
