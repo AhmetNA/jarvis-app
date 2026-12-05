@@ -1,133 +1,332 @@
 <!DOCTYPE html>
 <html lang="tr">
 <head>
-<meta charset="utf-8">
+<meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Jarvis — Mac için yerel sesli yazma ve sesli asistan</title>
-<meta name="description" content="Jarvis, Apple Silicon Mac'ler için menü çubuğunda çalışan, sesi Mac'te yazıya çeviren ve “Hey Jarvis” ile komut alan açık kaynak bir uygulama.">
+<title>Jarvis — Mac için yerel dikte ve sesli asistan</title>
+<meta name="description" content="Konuş, yazsın. Jarvis, Mac'inde yerel çalışan Whisper ile sesini yazıya döker ve sesli komutlarını uygular. Sesin bilgisayarından çıkmaz. Tarayıcında hemen dene.">
+<link rel="canonical" href="https://ahmetna.github.io/jarvis-app/">
+<meta property="og:title" content="Jarvis — Mac için yerel dikte ve sesli asistan">
+<meta property="og:description" content="Whisper'ı tarayıcında dene: sesin hiçbir sunucuya gitmez.">
+<meta property="og:type" content="website">
 <style>
   :root {
-    --bg: #f7f6f2;
-    --surface: #ffffff;
-    --ink: #16181d;
-    --muted: #5b6070;
-    --line: #dfe1e6;
-    --accent: #1f3a6b;
-    --accent-soft: #e6ecf6;
+    --bg: #fbf9f5; --card: #ffffff; --ink: #1c2433; --muted: #5b6474;
+    --line: #d9dde3; --navy: #1f3a68; --accent: #b4234a; --soft: #eef1f6;
+    --ok: #1f7a4d;
   }
   * { box-sizing: border-box; }
-  body {
-    margin: 0;
-    font: 17px/1.6 -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
-    color: var(--ink);
-    background: var(--bg);
-  }
-  a { color: var(--accent); }
-  .wrap { max-width: 960px; margin: 0 auto; padding: 0 24px; }
-  header.top { display: flex; justify-content: space-between; align-items: center; padding: 20px 0; }
-  .brand { font-weight: 700; font-size: 20px; letter-spacing: -0.01em; }
-  .top nav a { margin-left: 20px; text-decoration: none; color: var(--muted); }
-  .top nav a:hover { color: var(--ink); }
-  .hero { padding: 72px 0 56px; }
-  .hero h1 { font-size: clamp(36px, 6vw, 56px); line-height: 1.1; margin: 0 0 18px; letter-spacing: -0.02em; }
-  .hero p { font-size: 20px; color: var(--muted); max-width: 640px; margin: 0 0 28px; }
-  .btn { display: inline-block; padding: 12px 22px; border-radius: 10px; text-decoration: none; font-weight: 600; }
-  .btn.primary { background: var(--accent); color: #fff; }
-  .btn.ghost { border: 1px solid var(--line); color: var(--ink); background: var(--surface); margin-left: 8px; }
-  .tags { margin-top: 26px; color: var(--muted); font-size: 15px; }
-  section { padding: 48px 0; border-top: 1px solid var(--line); }
-  h2 { font-size: 28px; margin: 0 0 24px; letter-spacing: -0.01em; }
-  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 16px; }
-  .card { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 20px; }
-  .card h3 { margin: 0 0 6px; font-size: 18px; }
-  .card p { margin: 0; color: var(--muted); font-size: 16px; }
-  .flow { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
-  .flow span { background: var(--accent-soft); color: var(--accent); padding: 8px 14px; border-radius: 999px; font-size: 15px; }
-  .flow i { color: var(--muted); font-style: normal; }
-  pre { background: #16181d; color: #e8eaf0; padding: 18px 20px; border-radius: 12px; overflow-x: auto; font-size: 15px; line-height: 1.5; }
-  table { width: 100%; border-collapse: collapse; background: var(--surface); border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
-  td { padding: 12px 16px; border-top: 1px solid var(--line); vertical-align: top; }
-  tr:first-child td { border-top: 0; }
-  td:first-child { font-weight: 600; width: 34%; }
-  footer { padding: 32px 0 48px; color: var(--muted); font-size: 15px; border-top: 1px solid var(--line); }
-  @media (max-width: 560px) {
-    .top nav { display: none; }
-    .btn.ghost { margin: 10px 0 0; }
-  }
+  body { margin: 0; background: var(--bg); color: var(--ink);
+    font: 17px/1.6 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+  h1, h2, h3 { font-family: "Iowan Old Style", "Palatino Linotype", Georgia, serif; line-height: 1.2; margin: 0 0 .5em; }
+  h1 { font-size: clamp(2rem, 5vw, 3.2rem); }
+  h2 { font-size: 1.9rem; }
+  a { color: var(--navy); }
+  .wrap { max-width: 1000px; margin: 0 auto; padding: 0 20px; }
+  header { padding: 18px 0; border-bottom: 1px solid var(--line); }
+  header .wrap { display: flex; justify-content: space-between; align-items: center; }
+  .logo { font-family: Georgia, serif; font-weight: 700; font-size: 1.3rem; color: var(--ink); text-decoration: none; }
+  nav a { margin-left: 18px; text-decoration: none; color: var(--muted); }
+  section { padding: 56px 0; }
+  .hero { padding-top: 64px; }
+  .hero p.lead { font-size: 1.2rem; color: var(--muted); max-width: 640px; }
+  .btn { display: inline-block; border: 1px solid var(--navy); background: var(--navy); color: #fff;
+    padding: 11px 20px; border-radius: 8px; font-size: 1rem; cursor: pointer; text-decoration: none; }
+  .btn.ghost { background: transparent; color: var(--navy); }
+  .btn:disabled { opacity: .5; cursor: default; }
+  .btn.rec { background: var(--accent); border-color: var(--accent); }
+  .row { display: flex; gap: 12px; flex-wrap: wrap; align-items: center; }
+  .notice { background: var(--soft); border: 1px solid var(--line); border-radius: 10px; padding: 12px 16px; margin: 18px 0; color: var(--muted); font-size: .95rem; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 24px; }
+  .demo .card { margin-top: 20px; }
+  label.small { font-size: .9rem; color: var(--muted); }
+  select { font: inherit; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: #fff; }
+  .bar { height: 8px; background: var(--soft); border-radius: 4px; overflow: hidden; margin-top: 10px; }
+  .bar div { height: 100%; width: 0; background: var(--navy); transition: width .2s; }
+  #status { font-size: .95rem; color: var(--muted); min-height: 1.6em; margin-top: 8px; }
+  #output { min-height: 90px; border: 1px dashed var(--line); border-radius: 10px; padding: 14px 16px;
+    margin-top: 16px; font-size: 1.15rem; background: #fff; white-space: pre-wrap; }
+  #output.empty { color: #9aa1ad; }
+  .samples { margin-top: 18px; display: grid; gap: 10px; }
+  .sample { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+  .sample audio { height: 34px; }
+  .jarvis { margin-top: 16px; border-left: 4px solid var(--accent); background: #fff6f8; border-radius: 8px; padding: 14px 16px; display: none; }
+  .jarvis b { color: var(--accent); }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(270px, 1fr)); gap: 18px; margin-top: 20px; }
+  .grid .card h3 { font-size: 1.2rem; }
+  .grid .card p { margin: 0; color: var(--muted); }
+  table { width: 100%; border-collapse: collapse; margin-top: 16px; background: #fff; }
+  th, td { text-align: left; padding: 10px 12px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { font-weight: 600; }
+  pre { background: #1c2433; color: #e8ecf3; padding: 14px 16px; border-radius: 10px; overflow-x: auto; font-size: .9rem; }
+  footer { border-top: 1px solid var(--line); padding: 28px 0; color: var(--muted); font-size: .9rem; }
+  .hidden { display: none !important; }
 </style>
 </head>
 <body>
-<div class="wrap">
-  <header class="top">
-    <div class="brand">Jarvis</div>
-    <nav>
-      <a href="#ozellikler">Özellikler</a>
-      <a href="#kurulum">Kurulum</a>
-      <a href="https://github.com/AhmetNA/jarvis-app">GitHub</a>
-    </nav>
-  </header>
 
-  <div class="hero">
-    <h1>Konuş, Mac'in yazsın.</h1>
-    <p>Jarvis, menü çubuğunda çalışan bir sesli yazma uygulaması ve sesli asistandır. Sesini Mac'inde yazıya çevirir, yazıyı imlecin olduğu yere yapıştırır; “Hey Jarvis” dediğinde komutlarını dinler.</p>
-    <a class="btn primary" href="#kurulum">Kur</a>
-    <a class="btn ghost" href="https://github.com/AhmetNA/jarvis-app">Kaynak kod</a>
-    <div class="tags">macOS 14+ · Apple Silicon (M1–M4) · Açık kaynak, MIT lisansı</div>
+<header><div class="wrap">
+  <a class="logo" href="#">Jarvis</a>
+  <nav><a href="#dene">Dene</a><a href="#ozellikler">Özellikler</a><a href="#kurulum">Kurulum</a><a href="https://github.com/AhmetNA/jarvis-app">GitHub</a></nav>
+</div></header>
+
+<section class="hero"><div class="wrap">
+  <h1>Konuş, Mac'in yazsın.</h1>
+  <p class="lead">Jarvis, Mac'inde yerel çalışan Whisper ile sesini yazıya döker ve imlecin olduğu yere yapıştırır. "Hey Jarvis" deyince de sesli komutlarını uygular. Sesin bilgisayarından çıkmaz.</p>
+  <div class="row">
+    <a class="btn" href="#dene">Tarayıcında dene</a>
+    <a class="btn ghost" href="#kurulum">Mac'e kur</a>
+  </div>
+  <div id="mobileNote" class="notice hidden">Jarvis bir Mac uygulaması. Telefonda küçük bir modelle deneyebilirsin ama asıl deneyim için sayfayı bilgisayarda açmanı öneririz.</div>
+</div></section>
+
+<section id="dene" class="demo"><div class="wrap">
+  <h2>Hemen dene</h2>
+  <p>Aşağıdaki deneme Whisper'ı doğrudan tarayıcında çalıştırır. Kaydın hiçbir sunucuya gönderilmez; yalnızca model ilk seferde indirilir ve tarayıcıda saklanır.</p>
+
+  <div class="card">
+    <div class="row">
+      <label class="small" for="model">Model</label>
+      <select id="model"></select>
+    </div>
+    <div class="bar hidden" id="barWrap"><div id="bar"></div></div>
+    <div id="status">Kayda bastığında model yüklenir.</div>
+
+    <div class="row" style="margin-top:14px">
+      <button class="btn rec" id="recBtn">● Konuşmaya başla</button>
+      <label class="btn ghost" for="file">Ses dosyası seç</label>
+      <input type="file" id="file" accept="audio/*" class="hidden">
+    </div>
+
+    <div id="output" class="empty">Yazıya dökülen metin burada görünecek.</div>
+    <div id="jarvis" class="jarvis"></div>
+
+    <div class="samples">
+      <div class="small" style="color:var(--muted)">Mikrofon izni vermek istemezsen hazır örnekleri dene:</div>
+      <div class="sample"><audio controls src="ornek/dikte.wav"></audio><button class="btn ghost" data-sample="ornek/dikte.wav">Yazıya dök</button><span class="small">Dikte</span></div>
+      <div class="sample"><audio controls src="ornek/spotify.wav"></audio><button class="btn ghost" data-sample="ornek/spotify.wav">Yazıya dök</button><span class="small">Komut: Spotify</span></div>
+      <div class="sample"><audio controls src="ornek/alarm.wav"></audio><button class="btn ghost" data-sample="ornek/alarm.wav">Yazıya dök</button><span class="small">Komut: hatırlatma</span></div>
+    </div>
   </div>
 
-  <section id="ozellikler">
-    <h2>Özellikler</h2>
-    <div class="grid">
-      <div class="card"><h3>Mac'te yazıya çevirme</h3><p>Whisper, Core ML ve Neural Engine ile cihazda çalışır. Normal dikte sırasında ses Mac'ten çıkmaz.</p></div>
-      <div class="card"><h3>Her yerde dikte</h3><p>Fn / Globe tuşunu basılı tut, konuş, bırak. Yazı aktif uygulamadaki imlece yapıştırılır.</p></div>
-      <div class="card"><h3>“Hey Jarvis”</h3><p>Uyandırma sözüyle sesli oturum açılır: sistem, Spotify, zamanlayıcı ve alarm, takvim, Safari, video ve Claude Code komutları.</p></div>
-      <div class="card"><h3>Türkçe temizleme</h3><p>İsteğe bağlı yerel Ollama modeli noktalamayı düzeltir, “ııı” gibi dolgu sözcüklerini atar.</p></div>
-      <div class="card"><h3>Sesli hatırlatıcı</h3><p>“Bana 10 dakika sonra toplantıyı hatırlat” demen yeterli.</p></div>
-      <div class="card"><h3>Düzeltme öğrenme</h3><p>Sık yanlış duyulan sözcükleri bir kez öğret; Jarvis sonraki seferde doğru yazar.</p></div>
-      <div class="card"><h3>Yerel sesli cevap</h3><p>Jarvis cevaplarını Mac'te çalışan bir sesle söyler.</p></div>
-      <div class="card"><h3>Mikrofon seçimi</h3><p>Kulaklık bağlıysa onun mikrofonunu, değilse Mac'in kendi mikrofonunu kullanır; istersen elle seçersin.</p></div>
-    </div>
-  </section>
+  <div class="notice">Komut denemek için şunlardan birini söyle: "Spotify'da Sezen Aksu çal", "YouTube'da lofi ara", "Bana 5 dakika sonra çayı hatırlat", "Sesi biraz kıs", "Wi-Fi'yi kapat". Uygulamada bunlar gerçekten Mac'inde yapılır; burada ne olacağını gösteriyoruz.</div>
+</div></section>
 
-  <section>
-    <h2>Nasıl çalışır</h2>
-    <div class="flow">
-      <span>Fn / Globe</span><i>→</i>
-      <span>Mikrofon</span><i>→</i>
-      <span>WhisperKit + Core ML</span><i>→</i>
-      <span>İsteğe bağlı Ollama temizleme</span><i>→</i>
-      <span>İmlece yapıştırma</span>
-    </div>
-  </section>
+<section id="ozellikler" style="background:#fff"><div class="wrap">
+  <h2>Uygulamada neler var</h2>
+  <div class="grid">
+    <div class="card"><h3>Her yerde dikte</h3><p>Fn tuşunu basılı tut, konuş, bırak. Metin Notlar'da, Slack'te, VS Code'da, nerede yazıyorsan oraya yapıştırılır.</p></div>
+    <div class="card"><h3>Tamamen yerel</h3><p>Whisper, Core ML ve Neural Engine ile Mac'inde çalışır. İnternet olmadan da yazar.</p></div>
+    <div class="card"><h3>Türkçeye özen</h3><p>İsteğe bağlı yerel dil modeli dolgu kelimelerini atar, noktalamayı düzeltir. Kendi sözlüğünle özel isimleri doğru yazar.</p></div>
+    <div class="card"><h3>"Hey Jarvis"</h3><p>Uyandırma kelimesiyle eller serbest komut: Wi-Fi, ses, alarm, takvim, Safari, YouTube, Claude Code.</p></div>
+    <div class="card"><h3>Spotify kontrolü</h3><p>"Tarkan çal", "sonraki şarkı", "beğendiklerimi aç". Spotify isteğe bağlıdır, sen açmazsan bağlanmaz.</p></div>
+    <div class="card"><h3>Sesli cevap</h3><p>Jarvis cevaplarını yerel bir Türkçe sesle okur.</p></div>
+  </div>
 
-  <section id="kurulum">
-    <h2>Kurulum</h2>
-    <p>Xcode komut satırı araçları yeterli; tam Xcode gerekmez.</p>
-<pre>xcode-select --install
-git clone https://github.com/AhmetNA/jarvis-app.git
+  <h3 style="margin-top:40px">Bu sayfadaki deneme ile uygulama arasındaki fark</h3>
+  <table>
+    <tr><th></th><th>Tarayıcı denemesi</th><th>Mac uygulaması</th></tr>
+    <tr><td>Hız</td><td>Tarayıcıya ve ekran kartına bağlı</td><td>Neural Engine ile anında</td></tr>
+    <tr><td>Metin düzeltme ve sözlük</td><td>Yok, ham Whisper çıktısı</td><td>Var</td></tr>
+    <tr><td>Metni yapıştırma</td><td>Yok</td><td>İmlecin olduğu her uygulamaya</td></tr>
+    <tr><td>Komutlar</td><td>Ne yapılacağı gösterilir</td><td>Mac'te gerçekten yapılır</td></tr>
+    <tr><td>"Hey Jarvis"</td><td>Yok, butonla kayıt</td><td>Var</td></tr>
+  </table>
+</div></section>
+
+<section id="kurulum"><div class="wrap">
+  <h2>Mac'e kur</h2>
+  <p>Gereken: Apple Silicon (M1 ve sonrası) bir Mac, macOS 14 veya üstü, Xcode Command Line Tools.</p>
+  <pre>curl -fsSL https://raw.githubusercontent.com/AhmetNA/jarvis-app/main/install.sh | bash</pre>
+  <p>Ya da kaynak koddan:</p>
+  <pre>git clone https://github.com/AhmetNA/jarvis-app.git
 cd jarvis-app
 bash build.sh</pre>
-    <p><code>build.sh</code> uygulamayı derler, <code>/Applications/Jarvis.app</code> olarak kurar ve açar. Temizleme için isteğe bağlı olarak Ollama:</p>
-<pre>brew install ollama
-ollama pull gemma4:e2b-it-qat</pre>
-    <p>İlk açılışta mikrofon ve erişilebilirlik izni ister; yazıyı imlece yapıştırmak için erişilebilirlik gerekir.</p>
-  </section>
+  <p>Ayrıntılar, izinler ve isteğe bağlı eklentiler için <a href="https://github.com/AhmetNA/jarvis-app#readme">README</a>'ye bak.</p>
+</div></section>
 
-  <section>
-    <h2>Gereksinimler</h2>
-    <table>
-      <tr><td>Mac</td><td>Apple Silicon: M1, M2, M3 veya M4</td></tr>
-      <tr><td>macOS</td><td>14.0 veya üstü</td></tr>
-      <tr><td>Derleme</td><td>Xcode Command Line Tools</td></tr>
-      <tr><td>İsteğe bağlı</td><td>Ollama (temizleme), Spotify Premium (müzik komutları)</td></tr>
-    </table>
-  </section>
+<footer><div class="wrap">
+  MIT lisanslı, açık kaynak. <a href="https://github.com/AhmetNA/jarvis-app">github.com/AhmetNA/jarvis-app</a>
+</div></footer>
 
-  <footer>
-    Jarvis açık kaynaklıdır, MIT lisansıyla dağıtılır. ·
-    <a href="https://github.com/AhmetNA/jarvis-app">GitHub</a> ·
-    <a href="https://github.com/AhmetNA/jarvis-app/issues">Sorun bildir</a>
-  </footer>
-</div>
+<script type="module">
+const $ = (id) => document.getElementById(id);
+const isMobile = /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent);
+if (isMobile) $("mobileNote").classList.remove("hidden");
+
+// ---- Model seçenekleri ----
+let gpu = null;
+try {
+  const adapter = navigator.gpu && await navigator.gpu.requestAdapter();
+  if (adapter) gpu = { f16: adapter.features.has("shader-f16") };
+} catch {}
+
+const models = [];
+if (gpu && !isMobile) {
+  models.push({ id: "turbo", label: `En iyi: Whisper large-v3-turbo (≈${gpu.f16 ? "1,6 GB" : "760 MB"})`,
+    model: "onnx-community/whisper-large-v3-turbo", device: "webgpu",
+    dtype: { encoder_model: gpu.f16 ? "fp16" : "q4", decoder_model_merged: "q4" } });
+}
+models.push({ id: "small", label: "Orta: Whisper small (≈250 MB)",
+  model: "onnx-community/whisper-small", device: "wasm", dtype: "q8" });
+models.push({ id: "base", label: "Hızlı: Whisper base (≈80 MB)",
+  model: "onnx-community/whisper-base", device: "wasm", dtype: "q8" });
+models.push({ id: "tiny", label: "En küçük: Whisper tiny (≈40 MB)",
+  model: "onnx-community/whisper-tiny", device: "wasm", dtype: "q8" });
+
+for (const m of models) $("model").add(new Option(m.label, m.id));
+$("model").value = isMobile ? "base" : models[0].id;
+if (!gpu && !isMobile) {
+  $("status").textContent = "Tarayıcın WebGPU desteklemiyor; en iyi sonuç için Chrome veya Edge'in güncel sürümünü kullan.";
+}
+
+// ---- Worker ----
+const worker = new Worker("worker.js", { type: "module" });
+let readyKey = null, pending = null;
+
+function setStatus(t) { $("status").textContent = t; }
+function busy(on) {
+  for (const b of document.querySelectorAll("button")) if (b.id !== "recBtn" || !recording) b.disabled = on;
+  $("model").disabled = on;
+}
+
+function call(msg) {
+  return new Promise((resolve, reject) => {
+    pending = { resolve, reject };
+    worker.postMessage(msg);
+  });
+}
+worker.onmessage = ({ data }) => {
+  if (data.type === "progress") {
+    $("barWrap").classList.remove("hidden");
+    $("bar").style.width = (100 * data.loaded / data.total).toFixed(1) + "%";
+    setStatus(`Model indiriliyor: ${(data.loaded / 1e6).toFixed(0)} / ${(data.total / 1e6).toFixed(0)} MB (yalnız ilk seferde)`);
+    return;
+  }
+  const p = pending; pending = null;
+  if (data.type === "error") p?.reject(new Error(data.message)); else p?.resolve(data);
+};
+
+async function ensureModel() {
+  const m = models.find((x) => x.id === $("model").value);
+  if (readyKey === m.id) return;
+  setStatus("Model hazırlanıyor…");
+  await call({ type: "load", model: m.model, device: m.device, dtype: m.dtype });
+  $("barWrap").classList.add("hidden");
+  readyKey = m.id;
+}
+
+async function decode(arrayBuffer) {
+  const ctx = new AudioContext({ sampleRate: 16000 });
+  const buf = await ctx.decodeAudioData(arrayBuffer);
+  ctx.close();
+  return buf.getChannelData(0);
+}
+
+async function run(getAudio) {
+  busy(true);
+  try {
+    const audio = await getAudio();
+    await ensureModel();
+    setStatus("Yazıya dökülüyor…");
+    const res = await call({ type: "transcribe", audio });
+    $("output").classList.remove("empty");
+    $("output").textContent = res.text || "(ses algılanmadı)";
+    setStatus(`Bitti: ${(audio.length / 16000).toFixed(1)} sn ses, ${(res.ms / 1000).toFixed(1)} sn'de yazıya döküldü.`);
+    showCommand(res.text);
+  } catch (e) {
+    setStatus("Hata: " + e.message);
+  } finally {
+    busy(false);
+  }
+}
+
+// ---- Kayıt ----
+let recorder = null, recording = false, chunks = [];
+$("recBtn").onclick = async () => {
+  if (recording) { recorder.stop(); return; }
+  let stream;
+  try { stream = await navigator.mediaDevices.getUserMedia({ audio: true }); }
+  catch { setStatus("Mikrofon izni verilmedi. Hazır örnekleri deneyebilirsin."); return; }
+  chunks = [];
+  recorder = new MediaRecorder(stream);
+  recorder.ondataavailable = (e) => chunks.push(e.data);
+  recorder.onstop = () => {
+    stream.getTracks().forEach((t) => t.stop());
+    recording = false;
+    $("recBtn").textContent = "● Konuşmaya başla";
+    const blob = new Blob(chunks, { type: recorder.mimeType });
+    run(async () => decode(await blob.arrayBuffer()));
+  };
+  recorder.start();
+  recording = true;
+  $("recBtn").textContent = "■ Bitir";
+  setStatus("Dinliyorum… Bitince “Bitir”e bas.");
+  ensureModel().catch(() => {}); // konuşurken model insin
+};
+
+$("file").onchange = (e) => {
+  const f = e.target.files[0];
+  if (f) run(async () => decode(await f.arrayBuffer()));
+  e.target.value = "";
+};
+for (const b of document.querySelectorAll("[data-sample]")) {
+  b.onclick = () => run(async () => decode(await (await fetch(b.dataset.sample)).arrayBuffer()));
+}
+
+// ---- Jarvis komut önizlemesi (uygulamadaki komutların basit bir örneği) ----
+const NUMS = { bir: 1, iki: 2, üç: 3, dört: 4, beş: 5, altı: 6, yedi: 7, sekiz: 8, dokuz: 9, on: 10,
+  "on beş": 15, yirmi: 20, otuz: 30, kırk: 40, "kırk beş": 45, elli: 50, altmış: 60, yarım: 0.5 };
+
+function parseDuration(t) {
+  const m = t.match(/(\d+|on beş|kırk beş|yarım|bir|iki|üç|dört|beş|altı|yedi|sekiz|dokuz|on|yirmi|otuz|kırk|elli|altmış)\s*(saniye|dakika|saat)/);
+  if (!m) return null;
+  const n = /^\d+$/.test(m[1]) ? +m[1] : NUMS[m[1]];
+  return n * { saniye: 1, dakika: 60, saat: 3600 }[m[2]];
+}
+
+let timer = null;
+function showCommand(raw) {
+  const box = $("jarvis");
+  clearInterval(timer);
+  const t = raw.toLocaleLowerCase("tr").replace(/[.,!?"]/g, "").replace(/[’`]/g, "'").trim();
+  let html = null, m, countdown = 0;
+
+  if ((m = t.match(/spotify(?:'?\s?(?:da|ta|dan))?\s+(.+?)\s+(?:çal|aç|dinlet?)/)) || (m = t.match(/^(.+?)\s+(?:şarkısını\s+)?çal$/))) {
+    const q = m[1].replace(/'(?:[ıiuü]|y[ıiuü]|n[ıiuü])$/, "").replace(/(^|\s)(\S)/g, (_, a, c) => a + c.toLocaleUpperCase("tr"));
+    html = `<b>Jarvis:</b> Spotify'da “${q}” çalınır.<br><a href="https://open.spotify.com/search/${encodeURIComponent(q)}" target="_blank" rel="noopener">Spotify'da aç →</a>`;
+  } else if ((m = t.match(/youtube(?:'?\s?(?:da|dan))?\s+(.+?)\s+(?:ara|aç|bul)/))) {
+    html = `<b>Jarvis:</b> YouTube'da “${m[1]}” aranır.<br><a href="https://www.youtube.com/results?search_query=${encodeURIComponent(m[1])}" target="_blank" rel="noopener">YouTube'da aç →</a>`;
+  } else if (/hatırlat|alarm|zamanlayıcı|sayaç/.test(t) && parseDuration(t)) {
+    const sec = parseDuration(t);
+    html = `<b>Jarvis:</b> ${sec >= 60 ? sec / 60 + " dakika" : sec + " saniye"} sonra hatırlatma kurulur. <span id="countdown"></span>`;
+    countdown = sec;
+  } else if ((m = t.match(/ses(?:i|ini)?\s+(?:biraz\s+)?(kıs|azalt|aç|artır|yükselt|kapat)/))) {
+    const up = /aç|artır|yükselt/.test(m[1]);
+    html = `<b>Jarvis:</b> Mac'in sesi ${m[1] === "kapat" ? "kapatılır" : up ? "açılır" : "kısılır"}.`;
+  } else if ((m = t.match(/(wi-?fi|wifi|vayfay|bluetooth)\S*\s+(kapat|aç)/))) {
+    const dev = /blue/.test(m[1]) ? "Bluetooth" : "Wi-Fi";
+    html = `<b>Jarvis:</b> ${dev} ${m[2] === "kapat" ? "kapatılır" : "açılır"}.`;
+  }
+
+  if (!html) { box.style.display = "none"; box.innerHTML = ""; return; }
+  box.innerHTML = html + `<div class="small" style="margin-top:6px;color:var(--muted)">Uygulamada bu komut Mac'inde doğrudan yapılır.</div>`;
+  box.style.display = "block";
+  if (countdown) startCountdown(countdown);
+}
+
+function startCountdown(sec) {
+  clearInterval(timer);
+  let left = Math.round(sec);
+  const tick = () => {
+    const el = $("countdown");
+    if (!el) return clearInterval(timer);
+    el.textContent = `(${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")})`;
+    if (left-- <= 0) { clearInterval(timer); el.textContent = "— Hatırlatma zamanı!"; }
+  };
+  tick();
+  timer = setInterval(tick, 1000);
+}
+</script>
 </body>
 </html>
