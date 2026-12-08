@@ -19,6 +19,10 @@ private struct BatchGate {
 
 extension AppState {
     func startRecording() {
+        if meetingActive {
+            hotkey?.externalCancelHandsFree()
+            return
+        }
         recordingPreviewTask?.cancel()
         let hiddenRequested = nextWakeSessionHidden
         nextWakeSessionHidden = false
@@ -1362,7 +1366,7 @@ extension AppState {
     /// Voice-started sessions (Vocal Shortcuts, jarvis://start) have nobody at the keyboard, so unlike
     /// Fn they end themselves on silence. Start-only: no-op while anything is recording.
     func startVoiceSession(trigger: RecordingTrigger = .external) {
-        guard let hotkey, hotkey.isIdle else { return }
+        guard !meetingActive, let hotkey, hotkey.isIdle else { return }
         armVoiceAutoStopForNextRecording = true
         hotkey.externalStartHandsFree(trigger: trigger)
         // A short ping so the user hears that "Hey Jarvis" was caught and it's listening.

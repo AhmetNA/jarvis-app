@@ -11,7 +11,7 @@ extension AppState {
     /// Records the mixed Mac output from Başlat until Bitir as one recording; the whole
     /// session is transcribed once and copied to the clipboard. The mic/Fn path is separate.
     func startSystemAudioListening() {
-        guard !systemAudioEnabled else { return }
+        guard !systemAudioEnabled, !meetingActive else { return }
         recordingPreviewTask?.cancel()
         guard modelLoaded || whisperSuspendedForIdle else {
             systemAudioStatus = "Önce konuşma modeli yüklensin."

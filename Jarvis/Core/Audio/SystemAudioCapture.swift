@@ -105,6 +105,10 @@ final class SystemAudioCapture: NSObject, SCStreamOutput, SCStreamDelegate, @unc
 
     var onLimitReached: (@Sendable () -> Void)?
     var onError: (@Sendable (String) -> Void)?
+    /// Meeting mode: every chunk goes here as it arrives (on the capture queue) instead of into
+    /// the session recorder. Pauses are kept at full length, so sample positions stay true to
+    /// wall-clock time, and there is no 90-minute limit. Set before `start()`.
+    var onSamples: (@Sendable ([Float]) -> Void)?
 
     override init() {
         super.init()
@@ -188,8 +192,13 @@ final class SystemAudioCapture: NSObject, SCStreamOutput, SCStreamDelegate, @unc
         if let lastBufferEnd, start.isValid, lastBufferEnd.isValid {
             let gap = CMTimeGetSeconds(CMTimeSubtract(start, lastBufferEnd))
             if gap > 0.05 {
-                // The recorder shortens long pauses itself; 2 s is enough to mark one.
-                recorder.ingest(Array(repeating: 0, count: Int(min(gap, 2) * Double(SystemAudioSessionRecorder.sampleRate))))
+                if let onSamples {
+                    // Up to 10 minutes of skipped (silent) output, at full length.
+                    onSamples(Array(repeating: 0, count: Int(min(gap, 600) * Double(SystemAudioSessionRecorder.sampleRate))))
+                } else {
+                    // The recorder shortens long pauses itself; 2 s is enough to mark one.
+                    recorder.ingest(Array(repeating: 0, count: Int(min(gap, 2) * Double(SystemAudioSessionRecorder.sampleRate))))
+                }
             }
         }
         if start.isValid {
@@ -200,7 +209,7 @@ final class SystemAudioCapture: NSObject, SCStreamOutput, SCStreamDelegate, @unc
                 guard let first = buffers.first, let data = first.mData else { return }
                 let count = Int(first.mDataByteSize) / MemoryLayout<Float>.size
                 let samples = Array(UnsafeBufferPointer(start: data.assumingMemoryBound(to: Float.self), count: count))
-                recorder.ingest(samples)
+                if let onSamples { onSamples(samples) } else { recorder.ingest(samples) }
             }
         } catch {
             onError?("Bilgisayar sesi okunamadı: \(error.localizedDescription)")

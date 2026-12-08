@@ -351,7 +351,7 @@ extension AppState {
     /// (dictation, enrollment, system-audio capture) is recording.
     func updateWakeWordListener() {
         guard let listener = wakeWordListener else { return }
-        let busy = recordingState == .recording || targetSpeakerEnrollmentIsRecording || systemAudioEnabled
+        let busy = recordingState == .recording || targetSpeakerEnrollmentIsRecording || systemAudioEnabled || meetingActive
         let paused = systemAsleep || (screensAsleep && !mediaPlaying && !remoteControl.isHoldingAwake)
         updateDisplayAsleepWork()
         if !wakeWordEnabled || busy || paused || listener.problem != nil {
@@ -375,6 +375,7 @@ extension AppState {
             else if problem == .micUnavailable { "Mikrofon açılamadı — başka bir uygulama kullanıyor olabilir, tekrar deneniyor" }
             else if problem == .noAudio { "Mikrofondan ses gelmiyor — tekrar deneniyor" }
             else if !listener.isRunning && !busy && !paused && speechAvailable { "Mikrofon açılamadı" }
+            else if meetingActive { "Toplantı modu açık — bitince dinler" }
             else if systemAudioEnabled { "“Bilgisayar sesini yazıya dök” açık — kapatınca dinler" }
             else { nil }
         wakeWordBlocked = blocked != nil

@@ -11,7 +11,7 @@ extension AppState {
             && pendingWhisperWake == nil && whisperWakeTask == nil
             && transcriptionModelLoadTask == nil && whisperUnloadTask == nil
             && recordingState == .idle && activeTranscriptionSession == nil
-            && pendingTranscriptionCount == 0 && !systemAudioEnabled
+            && pendingTranscriptionCount == 0 && !systemAudioEnabled && !meetingActive
             && !systemAudioIsRecording && !systemAudioIsTranscribing
             && replayingRecordingID == nil && recordingPreviewTask == nil
             && !wakeCandidateVerifying && activeWhisperWakeChecks == 0 && !targetSpeakerEnrollmentActive
@@ -25,7 +25,7 @@ extension AppState {
             while !Task.isCancelled {
                 do { try await Task.sleep(for: .seconds(5)) } catch { return }
                 if let self, self.recordingState != .idle || self.pendingTranscriptionCount > 0
-                    || self.systemAudioEnabled || self.systemAudioIsTranscribing
+                    || self.systemAudioEnabled || self.systemAudioIsTranscribing || self.meetingActive
                     || self.replayingRecordingID != nil || self.recordingPreviewTask != nil
                     || self.activeWhisperWakeChecks > 0 || self.wakeCandidateVerifying || self.pendingWhisperWake != nil {
                     self.lastWhisperActivity = Date()

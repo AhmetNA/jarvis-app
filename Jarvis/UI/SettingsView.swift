@@ -43,7 +43,7 @@ struct SettingsView: View {
     }
 
     enum Tab: String, CaseIterable, Identifiable {
-        case general, models, dictation, corrections, jarvis, voice, accounts, permissions
+        case general, models, dictation, corrections, jarvis, voice, meeting, accounts, permissions
 
         var id: Self { self }
         var title: String {
@@ -54,6 +54,7 @@ struct SettingsView: View {
             case .corrections: "Düzeltmeler"
             case .jarvis: "Jarvis"
             case .voice: "Sesim"
+            case .meeting: "Toplantı"
             case .accounts: "Hesaplar"
             case .permissions: "İzinler"
             }
@@ -66,6 +67,7 @@ struct SettingsView: View {
             case .corrections: "text.badge.checkmark"
             case .jarvis: "ear"
             case .voice: "person.wave.2"
+            case .meeting: "person.2.wave.2"
             case .accounts: "key"
             case .permissions: "lock.shield"
             }
@@ -75,7 +77,7 @@ struct SettingsView: View {
             switch self {
             case .general, .models: nil
             case .dictation, .corrections: "DİKTE"
-            case .jarvis, .voice: "JARVIS"
+            case .jarvis, .voice, .meeting: "JARVIS"
             case .accounts, .permissions: "SİSTEM"
             }
         }
@@ -263,6 +265,14 @@ struct SettingsView: View {
             Divider()
             advancedGroup(.jarvis) {
                 wakeThresholdsSection
+            }
+        case .meeting:
+            jarvisSettingsGroup("Toplantı modu") {
+                MeetingOptionsView()
+            }
+            Divider()
+            jarvisSettingsGroup("Tanınan sesler") {
+                MeetingVoicesView()
             }
         case .voice:
             primaryGroup {

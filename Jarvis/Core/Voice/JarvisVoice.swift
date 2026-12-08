@@ -240,13 +240,16 @@ final class JarvisVoice: NSObject, AVAudioPlayerDelegate {
 
     // MARK: - Speaking
 
+    /// Meeting mode: nothing is spoken (the meeting's mic would hear it).
+    var silenced = false
+
     /// Speaks `text` and returns when it finished (or failed / was stopped), so the caller can
     /// hold back resuming music until Jarvis is done talking. `onStart` runs once the audio is
     /// actually playing, after the (possibly slow) synthesis.
     @discardableResult
     func speak(_ text: String, volume: Float = replyVolume, onStart: () -> Void = {}) async -> Bool {
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty else { return false }
+        guard !text.isEmpty, !silenced else { return false }
         stop()
         let myGeneration = generation
         let started = Date()
@@ -264,6 +267,7 @@ final class JarvisVoice: NSObject, AVAudioPlayerDelegate {
     /// It doesn't count as heard and isn't a position for `onSentence`.
     @discardableResult
     func speak(sentences: AsyncStream<String>, lead: String? = nil, onStart: () -> Void = {}, onSentence: (Int) -> Void = { _ in }) async -> Bool {
+        guard !silenced else { return false }
         stop()
         let myGeneration = generation
         let started = Date()

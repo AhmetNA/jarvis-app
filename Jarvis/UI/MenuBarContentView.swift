@@ -14,6 +14,8 @@ struct MenuBarContentView: View {
 
             systemAudioRow
 
+            meetingRow
+
             TimersSection()
 
             recordingsSection
@@ -93,6 +95,50 @@ struct MenuBarContentView: View {
         .liquidGlass(in: RoundedRectangle(cornerRadius: 14, style: .continuous), interactive: true)
     }
 
+    private var meetingRow: some View {
+        HStack(spacing: 10) {
+            Image(systemName: appState.meetingActive ? "person.2.wave.2.fill" : "person.2.wave.2")
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(appState.meetingActive ? Color.red : .secondary)
+                .frame(width: 30, height: 30)
+                .liquidGlass(in: RoundedRectangle(cornerRadius: 8, style: .continuous), tint: Color.accentColor.opacity(0.2), clear: true)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Toplantı modu")
+                    .font(.subheadline.weight(.semibold))
+                    .lineLimit(1)
+                if appState.meetingActive {
+                    Text(appState.meeting?.state == .paused ? "Duraklatıldı" : "Kaydediliyor")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            Spacer(minLength: 4)
+            Button {
+                if appState.meetingActive {
+                    MeetingWindowController.shared.show()
+                } else {
+                    appState.startMeeting()
+                }
+                NSApp.keyWindow?.close()
+            } label: {
+                HStack(spacing: 5) {
+                    Image(systemName: appState.meetingActive ? "macwindow" : "record.circle")
+                        .font(.system(size: 10, weight: .bold))
+                    Text(appState.meetingActive ? "Aç" : "Başlat")
+                        .font(.system(size: 12, weight: .semibold))
+                }
+                .foregroundStyle(.white)
+                .padding(.horizontal, 10)
+                .frame(height: 28)
+                .liquidGlass(in: Capsule(), tint: appState.meetingActive ? .red : .accentColor, clear: true, interactive: true)
+            }
+            .buttonStyle(.plain)
+            .disabled(!appState.meetingActive && !appState.modelLoaded && !appState.whisperSuspendedForIdle)
+        }
+        .padding(10)
+        .liquidGlass(in: RoundedRectangle(cornerRadius: 14, style: .continuous), interactive: true)
+    }
+
     private var systemAudioRow: some View {
         HStack(spacing: 10) {
             Image(systemName: appState.systemAudioEnabled ? "speaker.wave.2.fill" : "speaker.wave.2")
@@ -137,7 +183,7 @@ struct MenuBarContentView: View {
             }
             .buttonStyle(.plain)
             .accessibilityLabel(appState.systemAudioEnabled ? "Kaydı bitir ve metni panoya kopyala" : "Bilgisayar sesini kaydetmeye başla")
-            .disabled(!appState.modelLoaded && !appState.whisperSuspendedForIdle && !appState.systemAudioEnabled)
+            .disabled(appState.meetingActive || (!appState.modelLoaded && !appState.whisperSuspendedForIdle && !appState.systemAudioEnabled))
         }
         .padding(10)
         .liquidGlass(in: RoundedRectangle(cornerRadius: 14, style: .continuous), interactive: true)

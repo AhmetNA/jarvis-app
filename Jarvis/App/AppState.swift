@@ -23,6 +23,20 @@ final class AppState {
             updateWakeWordListener()
         }
     }
+    /// Meeting mode is on: the mic belongs to the meeting, so Fn, "Jarvis", spoken replies and
+    /// the Başlat/Bitir recording are all off until it ends.
+    var meetingActive = false {
+        didSet {
+            guard oldValue != meetingActive else { return }
+            JarvisVoice.shared.silenced = meetingActive
+            if meetingActive { JarvisVoice.shared.stop() }
+            syncFlowBarVisibility()
+            updateWakeWordListener()
+        }
+    }
+    /// The meeting shown in the meeting window: running, or finished and still on screen.
+    var meeting: MeetingSession?
+    var meetingStartError: String?
     var systemAudioIsRecording = false {
         didSet {
             guard oldValue != systemAudioIsRecording else { return }
@@ -753,7 +767,7 @@ final class AppState {
     /// SF Symbol for the menu bar; nil shows the Jarvis logo.
     var menuBarIcon: String? {
         switch shownRecordingState {
-        case .idle: systemAudioEnabled ? "speaker.wave.2.fill" : wakeWordBlocked ? "mic.badge.xmark" : nil
+        case .idle: meetingActive ? "person.2.wave.2.fill" : systemAudioEnabled ? "speaker.wave.2.fill" : wakeWordBlocked ? "mic.badge.xmark" : nil
         case .recording: "waveform"
         case .transcribing: "waveform.path.ecg"
         }
@@ -761,7 +775,7 @@ final class AppState {
 
     var menuBarIconColor: Color {
         switch shownRecordingState {
-        case .idle: systemAudioIsRecording ? .red : wakeWordBlocked ? .orange : .white
+        case .idle: meetingActive || systemAudioIsRecording ? .red : wakeWordBlocked ? .orange : .white
         case .recording: .red
         case .transcribing: .orange
         }
