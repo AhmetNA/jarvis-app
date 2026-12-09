@@ -9,6 +9,36 @@ struct MeetingLine: Identifiable, Equatable, Sendable {
     let text: String
 }
 
+/// A note taken during the meeting. Each stretch of typing is a span; a pause longer than
+/// `spanGap` starts a new one, so a note written in bits shows every time range.
+struct MeetingNote: Identifiable, Equatable, Sendable {
+    static let spanGap: TimeInterval = 30
+    /// What was said just before typing started is usually what the note is about.
+    static let lookback: TimeInterval = 30
+
+    let id: UUID
+    var text: String
+    var spans: [DateInterval]
+
+    /// Lines spoken while this note was being written.
+    func lines(in all: [MeetingLine]) -> [MeetingLine] {
+        all.filter { line in
+            spans.contains { line.end >= $0.start.addingTimeInterval(-Self.lookback) && line.start <= $0.end }
+        }
+    }
+
+    /// "9 Aralık 2026 · 14:03–14:05, 14:20"
+    func when(fallback: Date) -> String {
+        let day = MeetingMarkdown.formatter("d MMMM yyyy").string(from: spans.first?.start ?? fallback)
+        let clock = MeetingMarkdown.formatter("HH:mm")
+        let ranges = spans.map { span -> String in
+            let start = clock.string(from: span.start), end = clock.string(from: span.end)
+            return start == end ? start : "\(start)–\(end)"
+        }
+        return ranges.isEmpty ? day : "\(day) · \(ranges.joined(separator: ", "))"
+    }
+}
+
 /// Markdown for a meeting: header, optional summary, then who said what in time order.
 /// Re-rendered whole after every change, since renames and merges rewrite earlier lines.
 enum MeetingMarkdown {
@@ -18,7 +48,8 @@ enum MeetingMarkdown {
         endedAt: Date?,
         lines: [MeetingLine],
         speakers: [MeetingSpeaker],
-        summary: String?
+        summary: String?,
+        notes: [MeetingNote]
     ) -> String {
         let names = Dictionary(uniqueKeysWithValues: speakers.map { ($0.id, $0.displayName) })
         var out = "# \(title)\n\n"
@@ -37,8 +68,23 @@ enum MeetingMarkdown {
         if let summary, !summary.isEmpty {
             out += "\n## Özet\n\n\(summary.trimmingCharacters(in: .whitespacesAndNewlines))\n"
         }
-        out += "\n## Konuşma\n\n"
         let time = Self.formatter("HH:mm:ss")
+        let written = notes.filter { !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+        if !written.isEmpty {
+            out += "\n## Notlar\n"
+            for (index, note) in written.enumerated() {
+                out += "\n### Not \(index + 1) · \(note.when(fallback: startedAt))\n\n"
+                out += note.text.trimmingCharacters(in: .whitespacesAndNewlines) + "\n"
+                let heard = note.lines(in: lines)
+                if !heard.isEmpty {
+                    out += "\nBu sırada konuşulanlar:\n\n"
+                    for line in heard {
+                        out += "> [\(time.string(from: line.start))] \(names[line.speakerID] ?? "Konuşmacı \(line.speakerID)"): \(line.text)\n"
+                    }
+                }
+            }
+        }
+        out += "\n## Konuşma\n\n"
         var previous: Int?
         var paragraph = ""
         for line in lines.sorted(by: { $0.start < $1.start }) {

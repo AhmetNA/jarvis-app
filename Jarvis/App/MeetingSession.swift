@@ -69,6 +69,7 @@ final class MeetingSession {
     private(set) var status: String?
     private(set) var systemAudioProblem: String?
     private(set) var summary: String?
+    private(set) var notes: [MeetingNote] = []
     let folderURL: URL
     let transcriptURL: URL
     let audioURL: URL?
@@ -278,6 +279,32 @@ final class MeetingSession {
         speakers = registry.speakers
     }
 
+    // MARK: - Notes
+
+    func addNote() {
+        notes.append(MeetingNote(id: UUID(), text: "", spans: []))
+    }
+
+    func deleteNote(_ id: UUID) {
+        notes.removeAll { $0.id == id }
+        save()
+    }
+
+    /// Typing while the meeting runs extends the note's last span, or opens a new one after a pause.
+    func editNote(_ id: UUID, text: String) {
+        guard let index = notes.firstIndex(where: { $0.id == id }), notes[index].text != text else { return }
+        notes[index].text = text
+        if isActive {
+            let now = Date()
+            if let last = notes[index].spans.last, now.timeIntervalSince(last.end) <= MeetingNote.spanGap {
+                notes[index].spans[notes[index].spans.count - 1] = DateInterval(start: last.start, end: now)
+            } else {
+                notes[index].spans.append(DateInterval(start: now, end: now))
+            }
+        }
+        save()
+    }
+
     // MARK: - Processing
 
     private func handle(_ item: MeetingWork) async {
@@ -346,7 +373,7 @@ final class MeetingSession {
     /// loses at most the line being written.
     func save() {
         let markdown = MeetingMarkdown.render(title: title, startedAt: startedAt, endedAt: endedAt,
-                                              lines: lines, speakers: speakers, summary: summary)
+                                              lines: lines, speakers: speakers, summary: summary, notes: notes)
         do {
             try markdown.write(to: transcriptURL, atomically: true, encoding: .utf8)
         } catch {

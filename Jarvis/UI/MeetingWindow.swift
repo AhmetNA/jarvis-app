@@ -53,7 +53,7 @@ struct MeetingView: View {
                     MeetingTranscriptView(meeting: meeting)
                     Divider()
                     sidebar(meeting)
-                        .frame(width: 270)
+                        .frame(width: 300)
                 }
             } else {
                 emptyState
@@ -176,41 +176,129 @@ struct MeetingView: View {
     }
 
     private func sidebar(_ meeting: MeetingSession) -> some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 14) {
-                Text("Konuşmacılar")
-                    .font(.headline)
-                let speaking = meeting.speakers.filter { speaker in meeting.lines.contains { $0.speakerID == speaker.id } }
-                if speaking.isEmpty {
-                    Text("Konuşma başlayınca burada görünür.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-                ForEach(speaking) { speaker in
-                    MeetingSpeakerRow(meeting: meeting, speaker: speaker, others: speaking.filter { $0.id != speaker.id })
-                }
-                if let problem = meeting.systemAudioProblem, meeting.isActive {
-                    Label(problem, systemImage: "exclamationmark.triangle.fill")
-                        .font(.caption)
-                        .foregroundStyle(.orange)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                if let error = appState.meetingStartError {
-                    Label(error, systemImage: "exclamationmark.triangle.fill")
-                        .font(.caption)
-                        .foregroundStyle(.orange)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                Divider()
-                Text("Seçenekler")
-                    .font(.headline)
-                MeetingOptionsView()
-                    .font(.callout)
-                    .controlSize(.small)
-                    .disabled(appState.meeting?.isActive == true)
+        VStack(spacing: 0) {
+            MeetingNotesView(meeting: meeting)
+            Divider()
+            DisclosureGroup {
+                speakersList(meeting)
+                    .padding(.top, 8)
+            } label: {
+                Text("Konuşmacılar").font(.headline)
             }
             .padding(16)
         }
+    }
+
+    private func speakersList(_ meeting: MeetingSession) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            let speaking = meeting.speakers.filter { speaker in meeting.lines.contains { $0.speakerID == speaker.id } }
+            if speaking.isEmpty {
+                Text("Konuşma başlayınca burada görünür.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            ForEach(speaking) { speaker in
+                MeetingSpeakerRow(meeting: meeting, speaker: speaker, others: speaking.filter { $0.id != speaker.id })
+            }
+            if let problem = meeting.systemAudioProblem, meeting.isActive {
+                Label(problem, systemImage: "exclamationmark.triangle.fill")
+                    .font(.caption)
+                    .foregroundStyle(.orange)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            if let error = appState.meetingStartError {
+                Label(error, systemImage: "exclamationmark.triangle.fill")
+                    .font(.caption)
+                    .foregroundStyle(.orange)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+/// Notes beside the transcript: each shows when it was written and what was said meanwhile.
+private struct MeetingNotesView: View {
+    let meeting: MeetingSession
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack {
+                Text("Notlar").font(.headline)
+                Spacer()
+                Button {
+                    meeting.addNote()
+                } label: {
+                    Label("Not ekle", systemImage: "plus")
+                }
+                .controlSize(.small)
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 12) {
+                    if meeting.notes.isEmpty {
+                        Text("Toplantı sırasında not al. Her notun yanında yazdığın saatler ve o sırada konuşulanlar görünür.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    ForEach(meeting.notes) { note in
+                        MeetingNoteCard(meeting: meeting, note: note)
+                    }
+                }
+                .padding(.horizontal, 16)
+                .padding(.bottom, 16)
+            }
+        }
+        .frame(maxHeight: .infinity, alignment: .top)
+    }
+}
+
+private struct MeetingNoteCard: View {
+    let meeting: MeetingSession
+    let note: MeetingNote
+    private let clock = MeetingMarkdown.formatter("HH:mm:ss")
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .firstTextBaseline) {
+                Text(note.when(fallback: Date()))
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(.secondary)
+                Spacer(minLength: 4)
+                Button {
+                    meeting.deleteNote(note.id)
+                } label: {
+                    Image(systemName: "trash")
+                }
+                .buttonStyle(.borderless)
+                .help("Notu sil")
+            }
+            TextEditor(text: Binding(get: { note.text }, set: { meeting.editNote(note.id, text: $0) }))
+                .font(.body)
+                .scrollContentBackground(.hidden)
+                .frame(minHeight: 70)
+            let heard = note.lines(in: meeting.lines)
+            if !heard.isEmpty {
+                DisclosureGroup {
+                    VStack(alignment: .leading, spacing: 4) {
+                        ForEach(heard) { line in
+                            Text("\(clock.string(from: line.start)) \(meeting.speaker(line.speakerID)?.displayName ?? "Konuşmacı \(line.speakerID)"): \(line.text)")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .textSelection(.enabled)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                } label: {
+                    Text("Bu sırada konuşulanlar (\(heard.count))")
+                        .font(.caption)
+                }
+            }
+        }
+        .padding(10)
+        .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 10))
     }
 }
 
@@ -263,7 +351,27 @@ private struct MeetingSpeakerRow: View {
 
 private struct MeetingTranscriptView: View {
     let meeting: MeetingSession
-    private let clock = MeetingMarkdown.formatter("HH:mm:ss")
+    private let clock = MeetingMarkdown.formatter("HH:mm")
+
+    private struct Turn: Identifiable {
+        let id: UUID
+        let speakerID: Int
+        let start: Date
+        var text: String
+    }
+
+    /// Consecutive lines of one speaker read as one paragraph.
+    private var turns: [Turn] {
+        var turns: [Turn] = []
+        for line in meeting.lines {
+            if let last = turns.last, last.speakerID == line.speakerID {
+                turns[turns.count - 1].text += " " + line.text
+            } else {
+                turns.append(Turn(id: line.id, speakerID: line.speakerID, start: line.start, text: line.text))
+            }
+        }
+        return turns
+    }
 
     var body: some View {
         ScrollViewReader { proxy in
@@ -283,26 +391,31 @@ private struct MeetingTranscriptView: View {
                         Text(meeting.isActive ? "Dinleniyor…" : "Hiç konuşma yazılmadı.")
                             .foregroundStyle(.secondary)
                     }
-                    ForEach(meeting.lines) { line in
-                        let speaker = meeting.speaker(line.speakerID)
-                        HStack(alignment: .firstTextBaseline, spacing: 10) {
-                            Text(clock.string(from: line.start))
-                                .font(.caption.monospacedDigit())
-                                .foregroundStyle(.secondary)
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(speaker?.displayName ?? "Konuşmacı \(line.speakerID)")
-                                    .font(.caption.weight(.semibold))
+                    ForEach(turns) { turn in
+                        let speaker = meeting.speaker(turn.speakerID)
+                        VStack(alignment: .leading, spacing: 3) {
+                            HStack(spacing: 8) {
+                                Text(speaker?.displayName ?? "Konuşmacı \(turn.speakerID)")
+                                    .font(.callout.weight(.semibold))
                                     .foregroundStyle(color(for: speaker))
-                                Text(line.text)
-                                    .textSelection(.enabled)
-                                    .fixedSize(horizontal: false, vertical: true)
+                                Text(clock.string(from: turn.start))
+                                    .font(.caption.monospacedDigit())
+                                    .foregroundStyle(.tertiary)
                             }
+                            Text(turn.text)
+                                .font(.body)
+                                .lineSpacing(3)
+                                .textSelection(.enabled)
+                                .fixedSize(horizontal: false, vertical: true)
                         }
-                        .id(line.id)
+                        .padding(.vertical, 4)
+                        .id(turn.id)
                     }
                     Color.clear.frame(height: 1).id("bottom")
                 }
-                .padding(16)
+                .padding(.horizontal, 28)
+                .padding(.vertical, 20)
+                .frame(maxWidth: 760, alignment: .leading)
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
             .onChange(of: meeting.lines.count) { _, _ in
