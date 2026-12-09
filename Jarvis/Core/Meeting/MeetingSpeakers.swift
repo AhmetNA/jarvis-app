@@ -9,8 +9,10 @@ enum MeetingSource: String, Sendable, Codable {
 
 struct MeetingSpeaker: Identifiable, Equatable, Sendable {
     let id: Int
-    /// Given by the user, from a remembered voice, or "Ben"; nil shows "Konuşmacı N".
+    /// Given by the user, from a remembered voice, or "Ben"; nil shows the nickname.
     var name: String?
+    /// Random placeholder until the user names the speaker; never remembered as a voice.
+    var nickname = ""
     let isMe: Bool
     let source: MeetingSource
     /// Normalized running mean of the speaker's embeddings, weighted by seconds.
@@ -23,8 +25,13 @@ struct MeetingSpeaker: Identifiable, Equatable, Sendable {
 
     var displayName: String {
         if let name, !name.trimmingCharacters(in: .whitespaces).isEmpty { return name }
-        return "Konuşmacı \(id)"
+        return nickname.isEmpty ? "Konuşmacı \(id)" : nickname
     }
+
+    /// Short, easy-to-tell-apart placeholders.
+    static let nicknames = ["Kartal", "Tilki", "Baykuş", "Yunus", "Ceylan", "Panda", "Kaplan", "Sincap",
+                            "Penguen", "Zürafa", "Ahtapot", "Flamingo", "Kirpi", "Kunduz", "Leylek",
+                            "Martı", "Papağan", "Tavşan", "Kaplumbağa", "Arı"]
 }
 
 /// Online speaker clustering for a meeting. Each segment's 256-dim voice embedding is compared
@@ -125,11 +132,22 @@ struct MeetingSpeakerRegistry {
     private mutating func newSpeaker(source: MeetingSource, embedding: [Float]?, seconds: Double, isMe: Bool) -> Int {
         let id = nextID
         nextID += 1
-        speakers.append(MeetingSpeaker(
+        var speaker = MeetingSpeaker(
             id: id, name: isMe ? "Ben" : nil, isMe: isMe, source: source,
             centroid: embedding.map(Self.normalized), seconds: embedding == nil ? 0 : seconds
-        ))
+        )
+        if !isMe { speaker.nickname = unusedNickname() }
+        speakers.append(speaker)
         return id
+    }
+
+    private func unusedNickname() -> String {
+        let used = Set(speakers.map(\.nickname))
+        if let free = MeetingSpeaker.nicknames.filter({ !used.contains($0) }).randomElement() { return free }
+        let base = MeetingSpeaker.nicknames.randomElement()!
+        var number = 2
+        while used.contains("\(base) \(number)") { number += 1 }
+        return "\(base) \(number)"
     }
 
     private mutating func add(_ embedding: [Float], seconds: Double, to id: Int) {

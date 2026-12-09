@@ -318,7 +318,7 @@ private struct MeetingSpeakerRow: View {
                     Text(speaker.displayName)
                         .font(.body.weight(.semibold))
                 } else {
-                    TextField("Konuşmacı \(speaker.id)", text: $name)
+                    TextField(speaker.nickname.isEmpty ? "Konuşmacı \(speaker.id)" : speaker.nickname, text: $name)
                         .textFieldStyle(.roundedBorder)
                         .onSubmit { meeting.rename(speaker.id, to: name) }
                 }
