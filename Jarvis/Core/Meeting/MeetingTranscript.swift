@@ -27,13 +27,16 @@ struct MeetingNote: Identifiable, Equatable, Sendable {
         }
     }
 
-    /// "9 Aralık 2026 · 14:03–14:05, 14:20"
+    /// "9 Aralık 2026 · 14:03–14:05, 14:20"; a span on another day carries its own date.
     func when(fallback: Date) -> String {
-        let day = MeetingMarkdown.formatter("d MMMM yyyy").string(from: spans.first?.start ?? fallback)
+        let dayFormat = MeetingMarkdown.formatter("d MMMM yyyy")
+        let day = dayFormat.string(from: spans.first?.start ?? fallback)
         let clock = MeetingMarkdown.formatter("HH:mm")
         let ranges = spans.map { span -> String in
             let start = clock.string(from: span.start), end = clock.string(from: span.end)
-            return start == end ? start : "\(start)–\(end)"
+            let range = start == end ? start : "\(start)–\(end)"
+            let spanDay = dayFormat.string(from: span.start)
+            return spanDay == day ? range : "\(spanDay) \(range)"
         }
         return ranges.isEmpty ? day : "\(day) · \(ranges.joined(separator: ", "))"
     }

@@ -290,17 +290,15 @@ final class MeetingSession {
         save()
     }
 
-    /// Typing while the meeting runs extends the note's last span, or opens a new one after a pause.
+    /// Typing extends the note's last span, or opens a new one after a pause; also after the meeting ends.
     func editNote(_ id: UUID, text: String) {
         guard let index = notes.firstIndex(where: { $0.id == id }), notes[index].text != text else { return }
         notes[index].text = text
-        if isActive {
-            let now = Date()
-            if let last = notes[index].spans.last, now.timeIntervalSince(last.end) <= MeetingNote.spanGap {
-                notes[index].spans[notes[index].spans.count - 1] = DateInterval(start: last.start, end: now)
-            } else {
-                notes[index].spans.append(DateInterval(start: now, end: now))
-            }
+        let now = Date()
+        if let last = notes[index].spans.last, now.timeIntervalSince(last.end) <= MeetingNote.spanGap {
+            notes[index].spans[notes[index].spans.count - 1] = DateInterval(start: last.start, end: now)
+        } else {
+            notes[index].spans.append(DateInterval(start: now, end: now))
         }
         save()
     }
