@@ -114,12 +114,14 @@ struct MenuBarContentView: View {
             }
             Spacer(minLength: 4)
             Button {
+                // Grab the menu panel first: opening the meeting window makes it key instead.
+                let menuPanel = NSApp.keyWindow
                 if appState.meetingActive {
                     MeetingWindowController.shared.show()
                 } else {
                     appState.startMeeting()
                 }
-                NSApp.keyWindow?.close()
+                menuPanel?.close()
             } label: {
                 HStack(spacing: 5) {
                     Image(systemName: appState.meetingActive ? "macwindow" : "record.circle")
