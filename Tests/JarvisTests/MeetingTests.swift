@@ -116,6 +116,80 @@ final class MeetingTests: XCTestCase {
         XCTAssertEqual(registry.speaker(first)!.seconds, 8, accuracy: 0.01)
     }
 
+    // MARK: Turns and stream slots
+
+    private func frames(_ slotsPerFrame: [[Int]]) -> [TargetSpeakerActivityFrame] {
+        slotsPerFrame.enumerated().map { index, active in
+            TargetSpeakerActivityFrame(
+                frameIndex: index, startTime: Double(index) * 0.08, endTime: Double(index + 1) * 0.08,
+                probabilities: (0..<4).map { active.contains($0) ? 0.9 : 0.05 }, activeSpeakerSlots: active
+            )
+        }
+    }
+
+    private func word(_ text: String, _ start: Float, _ end: Float) -> WhisperTimedWord {
+        WhisperTimedWord(word: " " + text, start: start, end: end, probability: 0.9)
+    }
+
+    func testTurnsSplitWordsBySlotAndFoldFlickers() {
+        // Slot 0 for 0–1.6 s, slot 1 for 1.6–3.2 s, with a one-frame flicker of slot 1 at 0.8 s.
+        var active = [[Int]](repeating: [0], count: 20) + [[Int]](repeating: [1], count: 20)
+        active[10] = [1]
+        let words = [word("Bütçeyi", 0.0, 0.5), word("konuşalım.", 0.5, 0.78), word("Evet", 0.8, 0.88),
+                     word("tamam", 0.9, 1.5), word("Bence", 1.7, 2.2), word("cuma", 2.2, 2.6), word("olur.", 2.6, 3.1)]
+        let people = MeetingTurns.people(in: frames(active))
+        XCTAssertEqual(Set(people), [0, 1])
+        let turns = MeetingTurns.turns(words: words, frames: frames(active), people: people)
+        XCTAssertEqual(turns.map(\.slot), [0, 1])
+        XCTAssertEqual(TargetSpeakerDiarizationResult.render(words: turns[0].words), "Bütçeyi konuşalım. Evet tamam")
+        XCTAssertEqual(TargetSpeakerDiarizationResult.render(words: turns[1].words), "Bence cuma olur.")
+    }
+
+    func testSoloVoiceSkipsOverlap() {
+        let active = [[0], [0, 1], [1], [0]]
+        let samples = [Float](repeating: 0.1, count: 4 * 1_280)
+        XCTAssertEqual(MeetingTurns.soloVoice(of: 0, frames: frames(active), samples: samples).count, 2 * 1_280)
+    }
+
+    func testSlotUsesPlaceholderThenJoinsMe() {
+        var registry = MeetingSpeakerRegistry(ownProfile: [voice(0), voice(0, seed: 1)], library: [])
+        var slots = MeetingSlotSpeakers()
+        let key = MeetingSlotSpeakers.Key(source: .mic, slot: 0)
+        let first = slots.speaker(for: key, registry: &registry)
+        XCTAssertFalse(registry.speaker(first)!.isMe, "too little audio yet: a placeholder")
+        XCTAssertNil(slots.addVoice([Float](repeating: 0, count: 16_000), for: key))
+        XCTAssertNotNil(slots.addVoice([Float](repeating: 0, count: 32_000), for: key))
+        let decision = slots.decide(key, embedding: voice(0, seed: 2), seconds: 3, registry: &registry)
+        XCTAssertTrue(registry.speaker(decision.speaker)!.isMe)
+        XCTAssertEqual(decision.mergedPlaceholder, first)
+        XCTAssertEqual(slots.speaker(for: key, registry: &registry), decision.speaker)
+    }
+
+    func testSlotPlaceholderTakesNewVoiceAndIsNotReusedByOtherSegments() {
+        var registry = MeetingSpeakerRegistry(ownProfile: [], library: [])
+        var slots = MeetingSlotSpeakers()
+        let a = MeetingSlotSpeakers.Key(source: .mic, slot: 0)
+        let placeholder = slots.speaker(for: a, registry: &registry)
+        // A whole-segment assignment must not take over the slot's placeholder.
+        let other = registry.assign(embedding: voice(7), seconds: 3, source: .mic)
+        XCTAssertNotEqual(other, placeholder)
+        let decision = slots.decide(a, embedding: voice(3), seconds: 3, registry: &registry)
+        XCTAssertEqual(decision.speaker, placeholder)
+        XCTAssertNil(decision.mergedPlaceholder)
+    }
+
+    func testUserMergeDecidesSlot() {
+        var registry = MeetingSpeakerRegistry(ownProfile: [], library: [])
+        var slots = MeetingSlotSpeakers()
+        let key = MeetingSlotSpeakers.Key(source: .mic, slot: 2)
+        let placeholder = slots.speaker(for: key, registry: &registry)
+        let ayse = registry.assign(embedding: voice(4), seconds: 3, source: .mic)
+        registry.merge(placeholder, into: ayse)
+        slots.replace(placeholder, with: ayse)
+        XCTAssertEqual(slots.speaker(for: key, registry: &registry), ayse)
+        XCTAssertNil(slots.addVoice([Float](repeating: 0, count: 64_000), for: key), "already decided")
+    }
+
     // MARK: Mixer, markdown, echo
 
     func testMixerAlignsAndPadsLaggingSource() {

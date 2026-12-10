@@ -50,6 +50,8 @@ struct MeetingSpeakerRegistry {
 
     private(set) var speakers: [MeetingSpeaker] = []
     private var lastSpeaker: [MeetingSource: Int] = [:]
+    /// Speakers opened for a voice that doesn't have enough audio yet (see `MeetingSlotSpeakers`).
+    private var placeholders: Set<Int> = []
     private var nextID = 1
     let ownProfile: [[Float]]
     let library: [MeetingVoice]
@@ -75,6 +77,21 @@ struct MeetingSpeakerRegistry {
             if let last = lastSpeaker[source] { return last }
             return newSpeaker(source: source, embedding: embedding, seconds: seconds, isMe: false)
         }
+        return identify(embedding, seconds: seconds, source: source, placeholder: nil)
+    }
+
+    /// A speaker for a voice heard too briefly to identify yet; `identify` later gives it the voice
+    /// or tells the caller which speaker it really is.
+    mutating func placeholder(source: MeetingSource) -> Int {
+        let id = newSpeaker(source: source, embedding: nil, seconds: 0, isMe: false)
+        placeholders.insert(id)
+        return id
+    }
+
+    /// The speaker a voice belongs to: the user, someone already heard on this source, else
+    /// `placeholder` (or a new speaker) taking this voice.
+    mutating func identify(_ embedding: [Float], seconds: Double, source: MeetingSource, placeholder: Int?) -> Int {
+        if let placeholder { placeholders.remove(placeholder) }
         let own = source == .mic && !ownProfile.isEmpty ? ownScore(embedding) : nil
         if let own, own >= Self.ownThreshold {
             let me = speakers.first(where: \.isMe)?.id ?? newSpeaker(source: .mic, embedding: nil, seconds: 0, isMe: true)
@@ -94,7 +111,12 @@ struct MeetingSpeakerRegistry {
         if let best, best.1 >= Self.joinThreshold {
             id = best.0
             add(embedding, seconds: seconds, to: id)
-        } else if let unheard = speakers.firstIndex(where: { $0.source == source && !$0.isMe && $0.centroid == nil }) {
+        } else if let placeholder {
+            id = placeholder
+            add(embedding, seconds: seconds, to: id)
+        } else if let unheard = speakers.firstIndex(where: {
+            $0.source == source && !$0.isMe && $0.centroid == nil && !placeholders.contains($0.id)
+        }) {
             // A speaker opened by a short first segment gets its voice from this one.
             id = speakers[unheard].id
             add(embedding, seconds: seconds, to: id)
@@ -138,6 +160,7 @@ struct MeetingSpeakerRegistry {
         if speakers[to].name == nil { speakers[to].name = removed.name }
         if speakers[to].voiceID == nil { speakers[to].voiceID = removed.voiceID }
         speakers.remove(at: from)
+        placeholders.remove(sourceID)
         for (source, id) in lastSpeaker where id == sourceID { lastSpeaker[source] = targetID }
     }
 

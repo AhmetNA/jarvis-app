@@ -10,13 +10,19 @@ private final class MeetingSourcePipeline: @unchecked Sendable {
     private var segmenter = MeetingSegmenter()
     private var origin: Date?
     private var paused = false
-    private let onSegment: @Sendable (MeetingSource, Date, MeetingSegment) -> Void
+    /// Samples given to the speaker stream so far, and that count when the segmenter started,
+    /// so a segment's position in the stream is known across pauses.
+    private var streamSamples = 0
+    private var segmenterBase = 0
+    private let speakerStream: MeetingSpeakerStream?
+    private let onSegment: @Sendable (MeetingSource, Date, Double, MeetingSegment) -> Void
     private let onAudio: @Sendable ([Float], MeetingSource) -> Void
 
-    init(source: MeetingSource,
-         onSegment: @escaping @Sendable (MeetingSource, Date, MeetingSegment) -> Void,
+    init(source: MeetingSource, speakerStream: MeetingSpeakerStream?,
+         onSegment: @escaping @Sendable (MeetingSource, Date, Double, MeetingSegment) -> Void,
          onAudio: @escaping @Sendable ([Float], MeetingSource) -> Void) {
         self.source = source
+        self.speakerStream = speakerStream
         self.onSegment = onSegment
         self.onAudio = onAudio
     }
@@ -28,10 +34,18 @@ private final class MeetingSourcePipeline: @unchecked Sendable {
             origin = Date().addingTimeInterval(-Double(samples.count) / Double(MeetingSegmenter.sampleRate))
         }
         let origin = self.origin!
+        let base = segmenterBase
         let segments = segmenter.ingest(samples)
+        // Fed under the lock so the stream gets chunks in capture order.
+        speakerStream?.feed(samples)
+        streamSamples += samples.count
         lock.unlock()
         onAudio(samples, source)
-        for segment in segments { onSegment(source, origin, segment) }
+        for segment in segments { onSegment(source, origin, Self.streamSeconds(base + segment.startSample), segment) }
+    }
+
+    private static func streamSeconds(_ sample: Int) -> Double {
+        Double(sample) / Double(MeetingSegmenter.sampleRate)
     }
 
     func setPaused(_ value: Bool) {
@@ -39,16 +53,20 @@ private final class MeetingSourcePipeline: @unchecked Sendable {
         paused = value
         let last = segmenter.flush()
         let origin = self.origin
+        let base = segmenterBase
         segmenter = MeetingSegmenter()
+        segmenterBase = streamSamples
         self.origin = nil
         lock.unlock()
-        if let last, let origin { onSegment(source, origin, last) }
+        if let last, let origin { onSegment(source, origin, Self.streamSeconds(base + last.startSample), last) }
     }
 }
 
 private struct MeetingWork: Sendable {
     let source: MeetingSource
     let start: Date
+    /// Where the segment starts in its source's speaker stream, in seconds.
+    let streamStart: Double
     let segment: MeetingSegment
 }
 
@@ -88,6 +106,9 @@ final class MeetingSession {
     private var registry: MeetingSpeakerRegistry
     private let transcriber: WhisperTranscriptionService?
     private let speakerModel: TargetSpeakerModelProvider?
+    private let diarizer: TargetSpeakerDiarizationService?
+    @ObservationIgnored private var speakerStreams: [MeetingSource: MeetingSpeakerStream] = [:]
+    @ObservationIgnored private var slots = MeetingSlotSpeakers()
     private let language: String
     private let micDeviceID: AudioDeviceID
     @ObservationIgnored private var mic: MeetingMicCapture?
@@ -103,11 +124,13 @@ final class MeetingSession {
 
     var isActive: Bool { state == .starting || state == .running || state == .paused }
 
-    init(transcriber: WhisperTranscriptionService, speakerModel: TargetSpeakerModelProvider, language: String,
+    init(transcriber: WhisperTranscriptionService, speakerModel: TargetSpeakerModelProvider,
+         diarizer: TargetSpeakerDiarizationService?, language: String,
          micDeviceID: AudioDeviceID, ownProfile: [[Float]]) throws {
         startedAt = Date()
         self.transcriber = transcriber
         self.speakerModel = speakerModel
+        self.diarizer = diarizer
         self.language = language
         self.micDeviceID = micDeviceID
         capturesSystem = MeetingSettings.captureSystemAudio
@@ -154,6 +177,7 @@ final class MeetingSession {
         summaryMode = .off
         transcriber = nil
         speakerModel = nil
+        diarizer = nil
         language = ""
         micDeviceID = 0
         state = .finished
@@ -167,15 +191,17 @@ final class MeetingSession {
         }
         let (stream, continuation) = AsyncStream<MeetingWork>.makeStream()
         work = continuation
-        let onSegment: @Sendable (MeetingSource, Date, MeetingSegment) -> Void = { [weak self] source, origin, segment in
+        let onSegment: @Sendable (MeetingSource, Date, Double, MeetingSegment) -> Void = { [weak self] source, origin, streamStart, segment in
             let start = origin.addingTimeInterval(Double(segment.startSample) / Double(MeetingSegmenter.sampleRate))
-            continuation.yield(MeetingWork(source: source, start: start, segment: segment))
+            continuation.yield(MeetingWork(source: source, start: start, streamStart: streamStart, segment: segment))
             Task { @MainActor in self?.pendingCount += 1 }
         }
         let audio = self.audio
         let onAudio: @Sendable ([Float], MeetingSource) -> Void = { samples, source in audio?.add(samples, from: source) }
 
-        let micPipeline = MeetingSourcePipeline(source: .mic, onSegment: onSegment, onAudio: onAudio)
+        await makeSpeakerStreams()
+        let micPipeline = MeetingSourcePipeline(source: .mic, speakerStream: speakerStreams[.mic],
+                                                onSegment: onSegment, onAudio: onAudio)
         self.micPipeline = micPipeline
         let mic = try MeetingMicCapture(deviceID: micDeviceID) { micPipeline.ingest($0) }
         try mic.start()
@@ -183,7 +209,8 @@ final class MeetingSession {
         audioStartedAt = Date()
 
         if capturesSystem {
-            let systemPipeline = MeetingSourcePipeline(source: .system, onSegment: onSegment, onAudio: onAudio)
+            let systemPipeline = MeetingSourcePipeline(source: .system, speakerStream: speakerStreams[.system],
+                                                       onSegment: onSegment, onAudio: onAudio)
             self.systemPipeline = systemPipeline
             await startSystemAudio(systemPipeline)
         }
@@ -268,6 +295,7 @@ final class MeetingSession {
         // Flushes the segments in progress into the queue.
         micPipeline?.setPaused(true)
         systemPipeline?.setPaused(true)
+        for stream in speakerStreams.values { stream.finish() }
         work?.finish()
         await consumer?.value
         consumer = nil
@@ -308,6 +336,7 @@ final class MeetingSession {
 
     func merge(_ sourceID: Int, into targetID: Int) {
         registry.merge(sourceID, into: targetID)
+        slots.replace(sourceID, with: targetID)
         for index in lines.indices where lines[index].speakerID == sourceID {
             lines[index].speakerID = targetID
         }
@@ -407,22 +436,31 @@ final class MeetingSession {
 
     // MARK: - Processing
 
+    /// One Sortformer stream per source, sharing the diarization model. Without it (model
+    /// missing or failed to load) segments are assigned whole, by their own voice embedding.
+    private func makeSpeakerStreams() async {
+        guard let diarizer else { return }
+        do {
+            try await diarizer.prepare(progressHandler: nil)
+            speakerStreams[.mic] = try await diarizer.makeMeetingSpeakerStream()
+            if capturesSystem { speakerStreams[.system] = try await diarizer.makeMeetingSpeakerStream() }
+        } catch {
+            owLog("[Meeting] Speaker stream unavailable, segments are assigned whole: \(error)")
+            speakerStreams = [:]
+        }
+    }
+
     private func handle(_ item: MeetingWork) async {
         defer { pendingCount = max(0, pendingCount - 1) }
-        guard let transcriber, let speakerModel else { return }
-        let samples = item.segment.samples
-        var embedding: [Float]?
-        if item.segment.seconds >= MeetingSpeakerRegistry.minimumEmbeddingSeconds {
-            do {
-                if !speakerModelReady {
-                    try await speakerModel.prepare(progressHandler: nil)
-                    speakerModelReady = true
-                }
-                embedding = try await speakerModel.embedding(for: samples)
-            } catch {
-                owLog("[Meeting] Speaker embedding failed: \(error)")
-            }
+        guard let transcriber, speakerModel != nil else { return }
+        if let stream = speakerStreams[item.source],
+           let frames = await stream.frames(from: item.streamStart, to: item.streamStart + item.segment.seconds),
+           !frames.isEmpty {
+            await handleBySlots(item, frames: frames, transcriber: transcriber)
+            return
         }
+        let samples = item.segment.samples
+        let embedding = await embedding(samples, seconds: item.segment.seconds)
         let raw: String
         do {
             raw = try await transcriber.transcribe(audioData: samples, language: language, overlapSampleCount: 0)
@@ -432,28 +470,109 @@ final class MeetingSession {
         }
         let text = Self.cleaned(raw)
         guard !text.isEmpty else { return }
-
         let speakerID = registry.assign(embedding: embedding, seconds: item.segment.seconds, source: item.source)
-        let isMe = registry.speaker(speakerID)?.isMe == true
-        let end = item.start.addingTimeInterval(item.segment.seconds)
-        let near: (MeetingLine) -> Bool = { abs($0.start.timeIntervalSince(item.start)) <= MeetingEchoMatch.windowSeconds }
-        if item.source == .mic, !isMe,
-           lines.contains(where: { $0.source == .system && near($0) && MeetingEchoMatch.isEcho($0.text, text) }) {
-            owLog("[Meeting] Mic line dropped as echo of the call")
-            speakers = registry.speakers
+        addLine(source: item.source, start: item.start, end: item.start.addingTimeInterval(item.segment.seconds),
+                speakerID: speakerID, text: text)
+        speakers = registry.speakers
+        save()
+    }
+
+    /// One decode with word timings; each word goes to the stream slot speaking under it, and
+    /// each run of one slot's words becomes a line under that slot's speaker.
+    private func handleBySlots(_ item: MeetingWork, frames: [TargetSpeakerActivityFrame],
+                               transcriber: WhisperTranscriptionService) async {
+        let samples = item.segment.samples
+        let timed: TimedTranscriptionResult
+        do {
+            timed = try await transcriber.transcribeMeeting(audioData: samples, language: language)
+        } catch {
+            owLog("[Meeting] Transcription failed: \(error)")
             return
         }
-        if item.source == .system {
+        guard !Self.cleaned(timed.text).isEmpty else { return }
+        var people = MeetingTurns.people(in: frames)
+        if people.isEmpty { people = MeetingTurns.people(in: frames, minimumSeconds: 0) }
+        guard !people.isEmpty else {
+            // Speech the stream heard no one in: the source's last speaker.
+            let speakerID = registry.assign(embedding: nil, seconds: 0, source: item.source)
+            addLine(source: item.source, start: item.start, end: item.start.addingTimeInterval(item.segment.seconds),
+                    speakerID: speakerID, text: Self.cleaned(timed.text))
+            speakers = registry.speakers
+            save()
+            return
+        }
+        var turns = MeetingTurns.turns(words: timed.words, frames: frames, people: people)
+        if turns.isEmpty {
+            // Text without word timings: one line for the person heard most.
+            turns = [MeetingTurns.Turn(slot: people[0], words: [])]
+        }
+
+        for slot in Set(turns.map(\.slot)) {
+            let key = MeetingSlotSpeakers.Key(source: item.source, slot: slot)
+            guard let voice = slots.addVoice(MeetingTurns.soloVoice(of: slot, frames: frames, samples: samples), for: key)
+            else { continue }
+            let seconds = Double(voice.count) / Double(MeetingSegmenter.sampleRate)
+            guard let vector = await embedding(voice, seconds: seconds) else { continue }
+            let decision = slots.decide(key, embedding: vector, seconds: seconds, registry: &registry)
+            if let placeholder = decision.mergedPlaceholder {
+                registry.merge(placeholder, into: decision.speaker)
+                for index in lines.indices where lines[index].speakerID == placeholder {
+                    lines[index].speakerID = decision.speaker
+                }
+            }
+        }
+        var written: [String] = []
+        for turn in turns {
+            let key = MeetingSlotSpeakers.Key(source: item.source, slot: turn.slot)
+            let speakerID = slots.speaker(for: key, registry: &registry)
+            let text = Self.cleaned(turn.words.isEmpty ? timed.text : TargetSpeakerDiarizationResult.render(words: turn.words))
+            guard !text.isEmpty else { continue }
+            let start = turn.words.isEmpty ? item.start : item.start.addingTimeInterval(turn.start)
+            let end = turn.words.isEmpty ? item.start.addingTimeInterval(item.segment.seconds)
+                : item.start.addingTimeInterval(max(turn.end, turn.start))
+            addLine(source: item.source, start: start, end: end, speakerID: speakerID, text: text)
+            written.append("slot \(turn.slot)→\(registry.speaker(speakerID)?.displayName ?? "?")")
+        }
+        if turns.count > 1 || people.count > 1 {
+            owLog("[Meeting] \(item.source.rawValue) segment: people \(people), turns \(written.joined(separator: ", "))")
+        }
+        speakers = registry.speakers
+        save()
+    }
+
+    private func embedding(_ samples: [Float], seconds: Double) async -> [Float]? {
+        guard let speakerModel, seconds >= MeetingSpeakerRegistry.minimumEmbeddingSeconds else { return nil }
+        do {
+            if !speakerModelReady {
+                try await speakerModel.prepare(progressHandler: nil)
+                speakerModelReady = true
+            }
+            return try await speakerModel.embedding(for: samples)
+        } catch {
+            owLog("[Meeting] Speaker embedding failed: \(error)")
+            return nil
+        }
+    }
+
+    /// Inserts a line in time order. A mic line that repeats what the call just said is the
+    /// speakers' echo and is dropped; a call line removes such echoes heard before it.
+    private func addLine(source: MeetingSource, start: Date, end: Date, speakerID: Int, text: String) {
+        let isMe = registry.speaker(speakerID)?.isMe == true
+        let near: (MeetingLine) -> Bool = { abs($0.start.timeIntervalSince(start)) <= MeetingEchoMatch.windowSeconds }
+        if source == .mic, !isMe,
+           lines.contains(where: { $0.source == .system && near($0) && MeetingEchoMatch.isEcho($0.text, text) }) {
+            owLog("[Meeting] Mic line dropped as echo of the call")
+            return
+        }
+        if source == .system {
             lines.removeAll { line in
                 line.source == .mic && near(line) && registry.speaker(line.speakerID)?.isMe != true
                     && MeetingEchoMatch.isEcho(line.text, text)
             }
         }
-        let line = MeetingLine(id: UUID(), start: item.start, end: end, source: item.source, speakerID: speakerID, text: text)
+        let line = MeetingLine(id: UUID(), start: start, end: end, source: source, speakerID: speakerID, text: text)
         let index = lines.lastIndex { $0.start <= line.start }.map { $0 + 1 } ?? 0
         lines.insert(line, at: index)
-        speakers = registry.speakers
-        save()
     }
 
     /// Whisper's usual inventions on noise or silence, and the forbidden artifacts.

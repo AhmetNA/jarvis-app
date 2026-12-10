@@ -55,9 +55,15 @@ protocol WhisperTranscriptionService: Sendable {
         overlapSampleCount: Int
     ) async throws -> TimedTranscriptionResult
     func transcribeSystemAudio(audioData: [Float], language: String) async throws -> SystemAudioDecode
+    /// Meeting segments: word timings, and a decode that loops is retried warmer.
+    func transcribeMeeting(audioData: [Float], language: String) async throws -> TimedTranscriptionResult
 }
 
 extension WhisperTranscriptionService {
+    func transcribeMeeting(audioData: [Float], language: String) async throws -> TimedTranscriptionResult {
+        try await transcribeTimed(audioData: audioData, language: language, overlapSampleCount: 0)
+    }
+
     /// A producer without segment times cannot say how much it covered, so it reports nothing.
     func transcribeSystemAudio(audioData: [Float], language: String) async throws -> SystemAudioDecode {
         SystemAudioDecode(
@@ -441,6 +447,30 @@ final class WhisperTranscriber: @unchecked Sendable {
         return TimedTranscriptionResult(text: text, words: words)
     }
 
+    /// Meeting segments: one decode with word timings, using Whisper's standard temperature
+    /// fallback (compression > 2.4 or mean log-prob < -1.0 → decode again 0.2 warmer, up to
+    /// 1.0). Greedy decoding alone looped on laughter and crosstalk ("Nönönö…", compression
+    /// 58, 10 Dec 2026) and the recovery pass looped the same way. Dictation keeps its own path.
+    func transcribeMeeting(audioData: [Float], language: String) async throws -> TimedTranscriptionResult {
+        try await workGate.run {
+            try Task.checkCancellation()
+            guard let whisperKit = self.whisperKit else { throw TranscriberError.modelNotLoaded }
+            owLog("[Whisper] Meeting segment samples=\(audioData.count)")
+            let pass = try await self.runDecode(
+                whisperKit: whisperKit, audioData: audioData, language: language, promptTokens: nil,
+                wordTimestamps: true, temperatureFallback: true
+            )
+            var text = TranscriptSanitizer.removeForbiddenArtifacts(from: pass.text)
+            text = Self.removeLoopsAndOutros(from: text)
+            if text.isEmpty || text.hasPrefix("[") || text.hasPrefix("(") || text.count < 3 { return .textOnly("") }
+            let segmentSeconds = Float(audioData.count) / 16_000
+            // A word timed past the audio is a decoding artifact.
+            let words = (text == pass.text ? pass.words : Self.alignWords(pass.words, to: text))
+                .filter { $0.start <= segmentSeconds + 0.5 }
+            return TimedTranscriptionResult(text: text, words: words)
+        }
+    }
+
     /// Keeps, in order, the timed words that still appear in `cleanedText` after an artifact,
     /// outro, or loop was removed from the decoded text. A word Whisper split into pieces
     /// ("Cer" + "vis") is kept when its pieces together form one remaining token.
@@ -511,7 +541,8 @@ final class WhisperTranscriber: @unchecked Sendable {
         language: String,
         promptTokens: [Int]?,
         wordTimestamps: Bool = false,
-        isRecovery: Bool = false
+        isRecovery: Bool = false,
+        temperatureFallback: Bool = false
     ) async throws -> DecodePass {
         // Disabling `firstTokenLogProbThreshold` (setting to `nil`) prevents WhisperKit from aborting
         // token generation when initial quiet frames or room noise precede speech.
@@ -521,14 +552,15 @@ final class WhisperTranscriber: @unchecked Sendable {
             task: .transcribe,  // Transcribe in original language, NOT translate to English
             language: language.isEmpty ? nil : language,
             temperature: 0.0,
-            temperatureFallbackCount: 0,
+            temperatureIncrementOnFallback: 0.2,
+            temperatureFallbackCount: temperatureFallback ? 5 : 0,
             sampleLength: 224,
             wordTimestamps: wordTimestamps,
             promptTokens: promptTokens,
             suppressBlank: true,
             suppressTokens: nil,
-            compressionRatioThreshold: 2.0,
-            logProbThreshold: isRecovery ? -1.8 : -1.2,
+            compressionRatioThreshold: temperatureFallback ? 2.4 : 2.0,
+            logProbThreshold: temperatureFallback ? -1.0 : (isRecovery ? -1.8 : -1.2),
             firstTokenLogProbThreshold: firstTokenLogProbThreshold,
             // Relax non-speech threshold (0.65 on primary, 0.85 on recovery) so quiet or delayed speech
             // is not prematurely discarded before decoding completes.

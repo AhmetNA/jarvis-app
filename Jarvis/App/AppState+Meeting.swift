@@ -31,7 +31,7 @@ extension AppState {
             if whisperSuspendedForIdle { await resumeIdleWhisperIfNeeded() }
             do {
                 let session = try MeetingSession(
-                    transcriber: transcriber, speakerModel: targetSpeakerModel, language: language,
+                    transcriber: transcriber, speakerModel: targetSpeakerModel, diarizer: targetSpeakerDiarization, language: language,
                     micDeviceID: deviceID, ownProfile: profile?.embeddings ?? []
                 )
                 session.onEnded = { [weak self] in self?.meetingActive = false }
