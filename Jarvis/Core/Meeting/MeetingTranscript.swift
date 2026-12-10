@@ -39,6 +39,9 @@ enum MeetingHistory {
         let folder: URL
         let title: String
         let startedAt: Date
+        var endedAt: Date?
+        /// Speakers who said something.
+        var speakerCount = 0
         /// Older meetings only have the Markdown file.
         let hasRecord: Bool
         var id: URL { folder }
@@ -51,7 +54,9 @@ enum MeetingHistory {
         return folders.compactMap { folder -> Entry? in
             guard folder.lastPathComponent.hasPrefix("Toplantı ") else { return nil }
             if let record = load(folder) {
-                return Entry(folder: folder, title: record.title, startedAt: record.startedAt, hasRecord: true)
+                let speaking = record.speakers.filter { speaker in record.lines.contains { $0.speakerID == speaker.id } }
+                return Entry(folder: folder, title: record.title, startedAt: record.startedAt, endedAt: record.endedAt,
+                             speakerCount: speaking.count, hasRecord: true)
             }
             guard fm.fileExists(atPath: folder.appendingPathComponent("Toplantı.md").path) else { return nil }
             let created = (try? folder.resourceValues(forKeys: [.creationDateKey]).creationDate) ?? .distantPast

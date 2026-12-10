@@ -14,32 +14,18 @@ final class MeetingWindowController: NSObject, NSWindowDelegate {
             NSApp.activate(ignoringOtherApps: true)
             return
         }
-        let view = MeetingView().environment(AppState.shared)
-        // See-through window: SwiftUI sits on a behind-window blur.
-        let effect = NSVisualEffectView()
-        effect.material = .sidebar
-        effect.blendingMode = .behindWindow
-        effect.state = .active
-        let hosting = NSHostingView(rootView: view)
-        hosting.translatesAutoresizingMaskIntoConstraints = false
-        effect.addSubview(hosting)
-        NSLayoutConstraint.activate([
-            hosting.leadingAnchor.constraint(equalTo: effect.leadingAnchor),
-            hosting.trailingAnchor.constraint(equalTo: effect.trailingAnchor),
-            hosting.topAnchor.constraint(equalTo: effect.topAnchor),
-            hosting.bottomAnchor.constraint(equalTo: effect.bottomAnchor),
-        ])
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 620),
+        let hosting = NSHostingView(rootView: MeetingView().environment(AppState.shared))
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1060, height: 700),
                               styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
                               backing: .buffered, defer: false)
-        window.contentView = effect
+        window.contentView = hosting
         window.title = "Toplantı"
+        window.titleVisibility = .hidden
         window.titlebarAppearsTransparent = true
-        window.isOpaque = false
-        window.backgroundColor = .clear
+        window.backgroundColor = Ink.backgroundNS
         window.isReleasedWhenClosed = false
-        window.setContentSize(NSSize(width: 900, height: 620))
-        window.minSize = NSSize(width: 680, height: 420)
+        window.setContentSize(NSSize(width: 1060, height: 700))
+        window.minSize = NSSize(width: 860, height: 480)
         window.center()
         window.setFrameAutosaveName("JarvisMeetingWindow")
         window.delegate = self
@@ -53,246 +39,498 @@ final class MeetingWindowController: NSObject, NSWindowDelegate {
     }
 }
 
-private let speakerColors: [Color] = [.blue, .orange, .green, .purple, .pink, .teal, .brown, .indigo, .mint, .red]
+// MARK: - Look
+
+/// Calm, flat colors and type for the meeting window, in light and dark.
+private enum Ink {
+    static let backgroundNS = dynamic(light: 0xFAFAF8, dark: 0x242424)
+    static let background = Color(nsColor: backgroundNS)
+    static let sidebar = Color(nsColor: dynamic(light: 0xF1F1EE, dark: 0x1C1C1C))
+    static let text = Color.primary.opacity(0.88)
+    static let secondary = Color.primary.opacity(0.55)
+    static let tertiary = Color.primary.opacity(0.35)
+    static let hairline = Color.primary.opacity(0.08)
+    static let fill = Color.primary.opacity(0.06)
+    static let live = Color(nsColor: dynamic(light: 0xD9473F, dark: 0xE8675F))
+    static let warning = Color(nsColor: dynamic(light: 0xA8701C, dark: 0xD9A54F))
+    static let note = Color(nsColor: dynamic(light: 0xD8B23A, dark: 0xC9A63D))
+
+    static let title = Font.system(size: 30, weight: .regular, design: .serif)
+    static let body = Font.system(size: 15)
+    static let heading = Font.system(size: 16, weight: .semibold)
+    static let label = Font.system(size: 12, weight: .semibold)
+    static let small = Font.system(size: 12)
+
+    static func dynamic(light: UInt32, dark: UInt32) -> NSColor {
+        NSColor(name: nil) { appearance in
+            let hex = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? dark : light
+            return rgb(hex)
+        }
+    }
+
+    static func rgb(_ hex: UInt32) -> NSColor {
+        NSColor(srgbRed: CGFloat((hex >> 16) & 0xFF) / 255, green: CGFloat((hex >> 8) & 0xFF) / 255,
+                blue: CGFloat(hex & 0xFF) / 255, alpha: 1)
+    }
+}
+
+private let speakerColors: [Color] = [0x5B7DB1, 0xC0714F, 0x6E9A6E, 0x9370A8, 0xC0698A,
+                                      0x4E9A9A, 0xB08A3E, 0x6A6FC0, 0x7D8F4A, 0xB55A5A]
+    .map { Color(nsColor: Ink.rgb($0)) }
 
 private func color(for speaker: MeetingSpeaker?) -> Color {
-    guard let speaker else { return .secondary }
+    guard let speaker else { return Ink.secondary }
     if speaker.isMe { return .accentColor }
     return speakerColors[(speaker.id - 1) % speakerColors.count]
 }
 
+private func elapsed(_ start: Date, _ now: Date) -> String {
+    let seconds = max(0, Int(now.timeIntervalSince(start)))
+    return seconds >= 3600
+        ? String(format: "%d:%02d:%02d", seconds / 3600, seconds / 60 % 60, seconds % 60)
+        : String(format: "%02d:%02d", seconds / 60, seconds % 60)
+}
+
+/// A borderless icon button; the tooltip says what it does.
+private struct IconButton: View {
+    let symbol: String
+    let help: String
+    var tint: Color = Ink.secondary
+    var size: CGFloat = 28
+    let action: () -> Void
+    @Environment(\.isEnabled) private var isEnabled
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: 13, weight: .medium))
+                .foregroundStyle(tint)
+                .frame(width: size, height: size)
+                .background(hovering && isEnabled ? Ink.fill : .clear, in: RoundedRectangle(cornerRadius: 7))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .opacity(isEnabled ? 1 : 0.35)
+        .help(help)
+        .onHover { hovering = $0 }
+    }
+}
+
+/// A small rounded chip under the title: date, length, people.
+private struct Pill<Label: View>: View {
+    let symbol: String
+    @ViewBuilder let label: Label
+
+    var body: some View {
+        HStack(spacing: 5) {
+            Image(systemName: symbol).font(.system(size: 11))
+            label.font(.system(size: 12.5))
+        }
+        .foregroundStyle(Ink.secondary)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 5)
+        .background(Ink.fill, in: Capsule())
+    }
+}
+
+// MARK: - Window
+
 struct MeetingView: View {
     @Environment(AppState.self) private var appState
-    /// An earlier meeting opened from "Geçmiş"; the live one keeps running meanwhile.
+    /// An earlier meeting picked in the list; nil shows the current one.
+    @State private var selected: URL?
+    /// The picked meeting, opened from its record; the live one keeps running meanwhile.
     @State private var viewing: MeetingSession?
     @State private var history: [MeetingHistory.Entry] = []
     @State private var scrollTarget: UUID?
     @FocusState private var focusedNote: UUID?
 
-    private var displayed: MeetingSession? { viewing ?? appState.meeting }
+    private var displayed: MeetingSession? { selected == nil ? appState.meeting : viewing }
+
+    private var pastMeetings: [MeetingHistory.Entry] {
+        let current = appState.meeting?.folderURL.standardizedFileURL
+        return history.filter { $0.folder.standardizedFileURL != current }
+    }
 
     var body: some View {
-        VStack(spacing: 0) {
-            header
-            Divider()
-            if let meeting = displayed {
-                HStack(spacing: 0) {
-                    MeetingTranscriptView(meeting: meeting, scrollTarget: $scrollTarget, focusedNote: $focusedNote)
-                    Divider()
-                    sidebar(meeting)
-                        .frame(width: 300)
-                }
-                .id(ObjectIdentifier(meeting))
-            } else {
-                emptyState
-            }
+        HStack(spacing: 0) {
+            MeetingSidebar(current: appState.meeting, history: pastMeetings, selected: $selected,
+                           canStart: appState.meeting.map { !$0.isActive && $0.state != .finishing } ?? true,
+                           start: start)
+                .frame(width: 236)
+            Rectangle().fill(Ink.hairline).frame(width: 1).ignoresSafeArea()
+            content
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .frame(minWidth: 680, minHeight: 420)
+        .background(Ink.background.ignoresSafeArea())
+        .frame(minWidth: 860, minHeight: 480)
         .onAppear { history = MeetingHistory.list() }
-        .onChange(of: appState.meeting.map(ObjectIdentifier.init)) { _, _ in viewing = nil }
+        .onChange(of: appState.meeting.map(ObjectIdentifier.init)) { _, _ in selected = nil }
         .onChange(of: appState.meeting?.state) { _, _ in history = MeetingHistory.list() }
-    }
-
-    private var header: some View {
-        HStack(spacing: 12) {
-            if let meeting = displayed {
-                Circle()
-                    .fill(meeting.state == .running ? Color.red : meeting.state == .paused ? .orange : .secondary)
-                    .frame(width: 9, height: 9)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(meeting.title)
-                        .font(.headline)
-                    HStack(spacing: 8) {
-                        TimelineView(.periodic(from: .now, by: 1)) { context in
-                            Text(stateText(meeting, now: context.date))
-                        }
-                        if meeting.pendingCount > 0 {
-                            Text("· \(meeting.pendingCount) konuşma yazılıyor")
-                        }
-                        if let status = meeting.status {
-                            Text("· \(status)")
-                        }
-                    }
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                }
-            } else {
-                Text("Toplantı modu")
-                    .font(.headline)
-            }
-            Spacer()
-            historyMenu
-            controls
-        }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 12)
-    }
-
-    private var historyMenu: some View {
-        Menu {
-            if history.isEmpty {
-                Text("Kayıtlı toplantı yok")
-            }
-            ForEach(history) { entry in
-                Button(historyLabel(entry)) { open(entry) }
-            }
-        } label: {
-            Label("Geçmiş", systemImage: "clock.arrow.circlepath")
-        }
-        .fixedSize()
-        .help("Önceki toplantılar")
-    }
-
-    private func historyLabel(_ entry: MeetingHistory.Entry) -> String {
-        let date = MeetingMarkdown.formatter("d MMM yyyy HH:mm").string(from: entry.startedAt)
-        let title = entry.title.hasPrefix("Toplantı ") ? "Toplantı" : entry.title
-        return entry.hasRecord ? "\(title) · \(date)" : "\(entry.title) (yalnız dosya)"
-    }
-
-    private func open(_ entry: MeetingHistory.Entry) {
-        if appState.meeting?.folderURL.standardizedFileURL == entry.folder.standardizedFileURL {
-            viewing = nil
-        } else if let record = MeetingHistory.load(entry.folder) {
-            viewing = MeetingSession(record: record, folder: entry.folder)
-        } else {
-            // Meetings from before notes were saved: only the Markdown exists.
-            NSWorkspace.shared.open(entry.folder.appendingPathComponent("Toplantı.md"))
+        .onChange(of: selected) { _, folder in
+            viewing = folder.flatMap { folder in MeetingHistory.load(folder).map { MeetingSession(record: $0, folder: folder) } }
         }
     }
 
     @ViewBuilder
-    private var controls: some View {
-        if let viewing {
-            Button {
-                NSWorkspace.shared.activateFileViewerSelecting([viewing.transcriptURL])
-            } label: {
-                Label("Klasörde göster", systemImage: "folder")
+    private var content: some View {
+        if let meeting = displayed {
+            HStack(spacing: 0) {
+                MeetingTranscriptView(meeting: meeting, isCurrent: selected == nil,
+                                      scrollTarget: $scrollTarget, focusedNote: $focusedNote)
+                Rectangle().fill(Ink.hairline).frame(width: 1).ignoresSafeArea()
+                MeetingNotesView(meeting: meeting, scrollTarget: $scrollTarget, focusedNote: $focusedNote)
+                    .frame(width: 280)
             }
-            Button {
-                self.viewing = nil
-            } label: {
-                Label(appState.meeting?.isActive == true ? "Canlı toplantıya dön" : "Kapat", systemImage: "chevron.backward")
-            }
-            .buttonStyle(.borderedProminent)
-        } else if let meeting = appState.meeting, meeting.isActive {
-            if meeting.state == .paused {
-                Button {
-                    meeting.resume()
-                } label: {
-                    Label("Devam", systemImage: "play.fill")
-                }
-            } else {
-                Button {
-                    meeting.pause()
-                } label: {
-                    Label("Duraklat", systemImage: "pause.fill")
-                }
-                .disabled(meeting.state != .running)
-            }
-            Button {
-                appState.stopMeeting()
-            } label: {
-                Label("Bitir ve kaydet", systemImage: "stop.fill")
-            }
-            .buttonStyle(.borderedProminent)
-            .tint(.red)
-            .disabled(meeting.state == .starting)
+            .id(ObjectIdentifier(meeting))
+        } else if let folder = selected, let entry = history.first(where: { $0.folder == folder }) {
+            MeetingFileOnlyView(entry: entry)
         } else {
-            if let meeting = appState.meeting {
-                Button {
-                    NSWorkspace.shared.activateFileViewerSelecting([meeting.transcriptURL])
-                } label: {
-                    Label("Klasörde göster", systemImage: "folder")
-                }
-                .disabled(meeting.state == .finishing)
-            }
-            Button {
-                appState.startMeeting()
-            } label: {
-                Label("Toplantıyı başlat", systemImage: "record.circle")
-            }
-            .buttonStyle(.borderedProminent)
-            .disabled(appState.meeting?.state == .finishing)
+            MeetingStartView(start: start)
         }
     }
 
-    private func stateText(_ meeting: MeetingSession, now: Date) -> String {
+    private func start() {
+        selected = nil
+        appState.startMeeting()
+    }
+}
+
+// MARK: - Sidebar
+
+private struct MeetingSidebar: View {
+    let current: MeetingSession?
+    let history: [MeetingHistory.Entry]
+    @Binding var selected: URL?
+    let canStart: Bool
+    let start: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack {
+                Text("Toplantılar")
+                    .font(Ink.label)
+                    .foregroundStyle(Ink.secondary)
+                Spacer()
+                IconButton(symbol: "plus", help: "Yeni toplantı", action: start)
+                    .disabled(!canStart)
+            }
+            .padding(.leading, 16)
+            .padding(.trailing, 8)
+            .padding(.bottom, 6)
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 2) {
+                    if let current {
+                        currentRow(current)
+                    }
+                    ForEach(history) { entry in
+                        SidebarRow(title: title(entry), isSelected: selected == entry.folder, dot: nil) {
+                            Text(subtitle(entry))
+                        } action: {
+                            selected = entry.folder
+                        }
+                        .contextMenu {
+                            Button("Klasörde göster") { NSWorkspace.shared.activateFileViewerSelecting([entry.folder]) }
+                        }
+                    }
+                }
+                .padding(.horizontal, 8)
+                .padding(.bottom, 12)
+            }
+        }
+        .padding(.top, 6)
+        .background(Ink.sidebar.ignoresSafeArea())
+    }
+
+    private func currentRow(_ meeting: MeetingSession) -> some View {
+        let dot: Color? = meeting.state == .running || meeting.state == .starting ? Ink.live
+            : meeting.state == .paused ? Ink.warning : nil
+        return SidebarRow(title: shortTitle(meeting.title, meeting.startedAt), isSelected: selected == nil, dot: dot) {
+            TimelineView(.periodic(from: .now, by: 1)) { context in
+                Text(currentSubtitle(meeting, now: context.date))
+            }
+        } action: {
+            selected = nil
+        }
+        .contextMenu {
+            Button("Klasörde göster") { NSWorkspace.shared.activateFileViewerSelecting([meeting.transcriptURL]) }
+                .disabled(meeting.isActive || meeting.state == .finishing)
+        }
+    }
+
+    private func currentSubtitle(_ meeting: MeetingSession, now: Date) -> String {
         switch meeting.state {
         case .starting: return "Başlıyor…"
         case .running: return "Kaydediliyor · \(elapsed(meeting.startedAt, now))"
         case .paused: return "Duraklatıldı · \(elapsed(meeting.startedAt, now))"
-        case .finishing: return "Bitiriliyor"
+        case .finishing: return "Kaydediliyor…"
         case .finished:
-            let day = MeetingMarkdown.formatter("d MMMM yyyy, HH:mm").string(from: meeting.startedAt)
-            return "\(day) · \(MeetingMarkdown.duration((meeting.endedAt ?? now).timeIntervalSince(meeting.startedAt)))"
+            return "\(MeetingMarkdown.formatter("HH:mm").string(from: meeting.startedAt)) · "
+                + MeetingMarkdown.duration((meeting.endedAt ?? now).timeIntervalSince(meeting.startedAt))
         }
     }
 
-    private func elapsed(_ start: Date, _ now: Date) -> String {
-        let seconds = max(0, Int(now.timeIntervalSince(start)))
-        return seconds >= 3600
-            ? String(format: "%d:%02d:%02d", seconds / 3600, seconds / 60 % 60, seconds % 60)
-            : String(format: "%02d:%02d", seconds / 60, seconds % 60)
+    /// Untitled meetings read better by their date than as a list of "Toplantı …".
+    private func shortTitle(_ title: String, _ date: Date) -> String {
+        title.hasPrefix("Toplantı ") ? MeetingMarkdown.formatter("d MMMM, EEEE").string(from: date) : title
     }
 
-    private var emptyState: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            Text("Konuşmayı canlı yazar, konuşanları ayırır, bitince kaydeder. Toplantıda Fn ve “Jarvis” kapalı.")
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-            if let error = appState.meetingStartError {
-                Label(error, systemImage: "exclamationmark.triangle.fill")
-                    .foregroundStyle(.orange)
+    private func title(_ entry: MeetingHistory.Entry) -> String {
+        shortTitle(entry.hasRecord ? entry.title : "Toplantı ", entry.startedAt)
+    }
+
+    private func subtitle(_ entry: MeetingHistory.Entry) -> String {
+        var parts = [MeetingMarkdown.formatter("HH:mm").string(from: entry.startedAt)]
+        guard entry.hasRecord else { return parts[0] + " · yalnız dosya" }
+        if let end = entry.endedAt { parts.append(MeetingMarkdown.duration(end.timeIntervalSince(entry.startedAt))) }
+        if entry.speakerCount > 0 { parts.append("\(entry.speakerCount) kişi") }
+        return parts.joined(separator: " · ")
+    }
+}
+
+private struct SidebarRow<Subtitle: View>: View {
+    let title: String
+    let isSelected: Bool
+    let dot: Color?
+    @ViewBuilder let subtitle: Subtitle
+    let action: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                if let dot {
+                    Circle().fill(dot).frame(width: 7, height: 7)
+                }
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title)
+                        .font(.system(size: 13, weight: isSelected ? .semibold : .regular))
+                        .foregroundStyle(Ink.text)
+                        .lineLimit(1)
+                    subtitle
+                        .font(.system(size: 11.5).monospacedDigit())
+                        .foregroundStyle(Ink.secondary)
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 0)
             }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 7)
+            .background(isSelected ? Color.primary.opacity(0.09) : hovering ? Color.primary.opacity(0.045) : .clear,
+                        in: RoundedRectangle(cornerRadius: 7))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+    }
+}
+
+// MARK: - Empty and file-only
+
+private struct MeetingStartView: View {
+    @Environment(AppState.self) private var appState
+    let start: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 22) {
+            Text("Yeni toplantı")
+                .font(Ink.title)
+                .foregroundStyle(Ink.text)
+            if let error = appState.meetingStartError {
+                Label(error, systemImage: "exclamationmark.triangle")
+                    .font(Ink.small)
+                    .foregroundStyle(Ink.warning)
+            }
+            Button(action: start) {
+                Label("Başlat", systemImage: "record.circle")
+                    .padding(.horizontal, 6)
+            }
+            .buttonStyle(.borderedProminent)
+            .controlSize(.large)
+            .disabled(appState.meeting?.state == .finishing)
+            Rectangle().fill(Ink.hairline).frame(height: 1)
             MeetingOptionsView()
+                .font(.system(size: 13))
             Spacer()
         }
-        .padding(24)
+        .padding(.horizontal, 48)
+        .padding(.top, 36)
         .frame(maxWidth: 560, alignment: .leading)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
     }
+}
 
-    private func sidebar(_ meeting: MeetingSession) -> some View {
-        VStack(spacing: 0) {
-            MeetingNotesView(meeting: meeting, scrollTarget: $scrollTarget, focusedNote: $focusedNote)
-            Divider()
-            DisclosureGroup {
-                speakersList(meeting)
-                    .padding(.top, 8)
-            } label: {
-                Text("Konuşmacılar").font(.headline)
+/// Meetings from before notes were saved: only the Markdown exists.
+private struct MeetingFileOnlyView: View {
+    let entry: MeetingHistory.Entry
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Text(entry.title)
+                .font(Ink.title)
+                .foregroundStyle(Ink.text)
+            Pill(symbol: "calendar") {
+                Text(MeetingMarkdown.formatter("d MMMM yyyy, HH:mm").string(from: entry.startedAt))
             }
-            .padding(16)
+            Text("Bu toplantının yalnız metin dosyası var.")
+                .font(Ink.body)
+                .foregroundStyle(Ink.secondary)
+            HStack(spacing: 8) {
+                Button("Dosyayı aç") {
+                    NSWorkspace.shared.open(entry.folder.appendingPathComponent("Toplantı.md"))
+                }
+                IconButton(symbol: "folder", help: "Klasörde göster") {
+                    NSWorkspace.shared.activateFileViewerSelecting([entry.folder])
+                }
+            }
+            Spacer()
         }
+        .padding(.horizontal, 48)
+        .padding(.top, 36)
+        .frame(maxWidth: 720, alignment: .leading)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+    }
+}
+
+// MARK: - Header
+
+/// Title and the chips under it, at the top of the transcript.
+private struct MeetingHeader: View {
+    @Environment(AppState.self) private var appState
+    let meeting: MeetingSession
+    let isCurrent: Bool
+    @State private var showSpeakers = false
+
+    private var speaking: [MeetingSpeaker] {
+        meeting.speakers.filter { speaker in meeting.lines.contains { $0.speakerID == speaker.id } }
     }
 
-    private func speakersList(_ meeting: MeetingSession) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
-            let speaking = meeting.speakers.filter { speaker in meeting.lines.contains { $0.speakerID == speaker.id } }
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text(meeting.title)
+                .font(Ink.title)
+                .foregroundStyle(Ink.text)
+                .textSelection(.enabled)
+                .fixedSize(horizontal: false, vertical: true)
+            HStack(spacing: 6) {
+                Pill(symbol: "calendar") {
+                    Text(MeetingMarkdown.formatter("d MMM, HH:mm").string(from: meeting.startedAt))
+                }
+                Pill(symbol: "clock") {
+                    TimelineView(.periodic(from: .now, by: 1)) { context in
+                        Text(length(now: context.date)).monospacedDigit()
+                    }
+                }
+                Button { showSpeakers = true } label: {
+                    Pill(symbol: "person.2") {
+                        Text(speaking.isEmpty ? "Kişiler" : "\(speaking.count) kişi")
+                    }
+                }
+                .buttonStyle(.plain)
+                .help("Konuşmacılar")
+                .popover(isPresented: $showSpeakers, arrowEdge: .bottom) {
+                    MeetingSpeakersList(meeting: meeting, speaking: speaking)
+                }
+                if let status = meeting.status {
+                    Text(status)
+                        .font(Ink.small)
+                        .foregroundStyle(Ink.secondary)
+                        .padding(.leading, 4)
+                }
+            }
+            if let problem = meeting.systemAudioProblem, meeting.isActive {
+                warning(problem)
+            }
+            if let error = appState.meetingStartError, isCurrent {
+                warning(error)
+            }
+        }
+        .padding(.bottom, 12)
+    }
+
+    private func length(now: Date) -> String {
+        meeting.isActive || meeting.state == .finishing
+            ? elapsed(meeting.startedAt, now)
+            : MeetingMarkdown.duration((meeting.endedAt ?? now).timeIntervalSince(meeting.startedAt))
+    }
+
+    private func warning(_ text: String) -> some View {
+        Label(text, systemImage: "exclamationmark.triangle")
+            .font(Ink.small)
+            .foregroundStyle(Ink.warning)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+}
+
+private struct MeetingSpeakersList: View {
+    let meeting: MeetingSession
+    let speaking: [MeetingSpeaker]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
             if speaking.isEmpty {
-                Text("Konuşma başlayınca görünür.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                Text("Henüz konuşan yok")
+                    .font(Ink.small)
+                    .foregroundStyle(Ink.secondary)
             }
             ForEach(speaking) { speaker in
                 MeetingSpeakerRow(meeting: meeting, speaker: speaker, others: speaking.filter { $0.id != speaker.id })
             }
-            if let problem = meeting.systemAudioProblem, meeting.isActive {
-                Label(problem, systemImage: "exclamationmark.triangle.fill")
-                    .font(.caption)
-                    .foregroundStyle(.orange)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            if let error = appState.meetingStartError, viewing == nil {
-                Label(error, systemImage: "exclamationmark.triangle.fill")
-                    .font(.caption)
-                    .foregroundStyle(.orange)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(14)
+        .frame(width: 280, alignment: .leading)
     }
 }
+
+private struct MeetingSpeakerRow: View {
+    let meeting: MeetingSession
+    let speaker: MeetingSpeaker
+    let others: [MeetingSpeaker]
+    @State private var name = ""
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Circle()
+                .fill(color(for: speaker))
+                .frame(width: 8, height: 8)
+            if speaker.isMe {
+                Text(speaker.displayName)
+                    .font(.system(size: 13, weight: .semibold))
+            } else {
+                TextField(speaker.nickname.isEmpty ? "Konuşmacı \(speaker.id)" : speaker.nickname, text: $name)
+                    .textFieldStyle(.roundedBorder)
+                    .onSubmit { meeting.rename(speaker.id, to: name) }
+            }
+            Spacer(minLength: 0)
+            if speaker.voiceID != nil, speaker.name != nil, !speaker.isMe {
+                Image(systemName: "waveform")
+                    .font(.system(size: 11))
+                    .foregroundStyle(Ink.tertiary)
+                    .help("Sesinden tanındı")
+            }
+            if !others.isEmpty {
+                Menu {
+                    ForEach(others) { other in
+                        Button("\(other.displayName) ile aynı kişi") {
+                            meeting.merge(speaker.id, into: other.id)
+                        }
+                    }
+                } label: {
+                    Image(systemName: "arrow.triangle.merge")
+                }
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
+                .fixedSize()
+                .help("Başka biriyle birleştir")
+            }
+        }
+        .onAppear { name = speaker.name ?? "" }
+        .onChange(of: speaker.name) { _, new in name = new ?? "" }
+    }
+}
+
+// MARK: - Notes
 
 /// Notes beside the transcript: each shows when it was written and what was said meanwhile.
 private struct MeetingNotesView: View {
@@ -303,34 +541,28 @@ private struct MeetingNotesView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack {
-                Text("Notlar").font(.headline)
+                Text("Notlar")
+                    .font(Ink.label)
+                    .foregroundStyle(Ink.secondary)
                 Spacer()
-                Button {
+                IconButton(symbol: "square.and.pencil", help: "Not ekle (⌘N)") {
                     focusedNote.wrappedValue = meeting.addNote()
-                } label: {
-                    Label("Not ekle", systemImage: "plus")
                 }
-                .controlSize(.small)
                 .keyboardShortcut("n", modifiers: .command)
-                .help("⌘N")
             }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 12)
+            .padding(.leading, 20)
+            .padding(.trailing, 10)
+            .padding(.top, 6)
+            .padding(.bottom, 4)
             ScrollViewReader { proxy in
                 ScrollView {
-                    VStack(alignment: .leading, spacing: 12) {
-                        if meeting.notes.isEmpty {
-                            Text("⌘N ile not al.")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
+                    LazyVStack(alignment: .leading, spacing: 0) {
                         ForEach(meeting.notes) { note in
-                            MeetingNoteCard(meeting: meeting, note: note, scrollTarget: $scrollTarget, focusedNote: focusedNote)
+                            MeetingNoteRow(meeting: meeting, note: note, scrollTarget: $scrollTarget, focusedNote: focusedNote)
                                 .id(note.id)
+                            Rectangle().fill(Ink.hairline).frame(height: 1).padding(.horizontal, 20)
                         }
                     }
-                    .padding(.horizontal, 16)
                     .padding(.bottom, 16)
                 }
                 .onChange(of: focusedNote.wrappedValue) { _, id in
@@ -342,118 +574,89 @@ private struct MeetingNotesView: View {
     }
 }
 
-private struct MeetingNoteCard: View {
+private struct MeetingNoteRow: View {
     let meeting: MeetingSession
     let note: MeetingNote
     @Binding var scrollTarget: UUID?
     var focusedNote: FocusState<UUID?>.Binding
+    @State private var hovering = false
+    @State private var showHeard = false
     private let clock = MeetingMarkdown.formatter("HH:mm:ss")
 
     var body: some View {
         let heard = note.lines(in: meeting.lines)
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(alignment: .firstTextBaseline) {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(alignment: .center, spacing: 2) {
                 Text(note.when(fallback: Date()))
-                    .font(.caption.monospacedDigit())
-                    .foregroundStyle(.secondary)
+                    .font(.system(size: 11.5).monospacedDigit())
+                    .foregroundStyle(Ink.tertiary)
                 Spacer(minLength: 4)
-                if let first = heard.first {
-                    Button {
-                        scrollTarget = first.id
-                    } label: {
-                        Image(systemName: "text.line.first.and.arrowtriangle.forward")
+                if hovering {
+                    if let first = heard.first {
+                        IconButton(symbol: "arrow.turn.down.right", help: "Konuşmada bu ana git", size: 22) {
+                            scrollTarget = first.id
+                        }
                     }
-                    .buttonStyle(.borderless)
-                    .help("Konuşmada bu ana git")
+                    IconButton(symbol: "trash", help: "Notu sil", size: 22) {
+                        meeting.deleteNote(note.id)
+                    }
                 }
-                Button {
-                    meeting.deleteNote(note.id)
-                } label: {
-                    Image(systemName: "trash")
-                }
-                .buttonStyle(.borderless)
-                .help("Notu sil")
             }
+            .frame(height: 22)
             TextEditor(text: Binding(get: { note.text }, set: { meeting.editNote(note.id, text: $0) }))
-                .font(.body)
+                .font(.system(size: 14))
+                .foregroundStyle(Ink.text)
+                .lineSpacing(3)
                 .scrollContentBackground(.hidden)
-                .frame(minHeight: 70)
+                .frame(minHeight: 44)
+                .padding(.horizontal, -5)
                 .focused(focusedNote, equals: note.id)
             if !heard.isEmpty {
-                DisclosureGroup {
+                Button {
+                    withAnimation(.easeOut(duration: 0.15)) { showHeard.toggle() }
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 9, weight: .semibold))
+                            .rotationEffect(.degrees(showHeard ? 90 : 0))
+                        Text("Konuşulanlar · \(heard.count)")
+                    }
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(Ink.tertiary)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                if showHeard {
                     VStack(alignment: .leading, spacing: 4) {
                         ForEach(heard) { line in
                             Text("\(clock.string(from: line.start)) \(meeting.speaker(line.speakerID)?.displayName ?? "Konuşmacı \(line.speakerID)"): \(line.text)")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
+                                .font(.system(size: 12))
+                                .foregroundStyle(Ink.secondary)
                                 .textSelection(.enabled)
                                 .fixedSize(horizontal: false, vertical: true)
                                 .onTapGesture(count: 2) { scrollTarget = line.id }
                         }
                     }
-                } label: {
-                    Text("Konuşulanlar (\(heard.count))")
-                        .font(.caption)
                 }
             }
         }
-        .padding(10)
-        .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 10))
+        .padding(.horizontal, 20)
+        .padding(.vertical, 12)
+        .contentShape(Rectangle())
+        .onHover { hovering = $0 }
     }
 }
 
-private struct MeetingSpeakerRow: View {
-    let meeting: MeetingSession
-    let speaker: MeetingSpeaker
-    let others: [MeetingSpeaker]
-    @State private var name = ""
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 8) {
-                Circle()
-                    .fill(color(for: speaker))
-                    .frame(width: 10, height: 10)
-                if speaker.isMe {
-                    Text(speaker.displayName)
-                        .font(.body.weight(.semibold))
-                } else {
-                    TextField(speaker.nickname.isEmpty ? "Konuşmacı \(speaker.id)" : speaker.nickname, text: $name)
-                        .textFieldStyle(.roundedBorder)
-                        .onSubmit { meeting.rename(speaker.id, to: name) }
-                }
-                Spacer(minLength: 0)
-                if !others.isEmpty {
-                    Menu {
-                        ForEach(others) { other in
-                            Button("\(other.displayName) ile aynı kişi") {
-                                meeting.merge(speaker.id, into: other.id)
-                            }
-                        }
-                    } label: {
-                        Image(systemName: "arrow.triangle.merge")
-                    }
-                    .menuStyle(.borderlessButton)
-                    .fixedSize()
-                    .help("Bu konuşmacıyı başka biriyle birleştir")
-                }
-            }
-            if speaker.voiceID != nil, speaker.name != nil, !speaker.isMe {
-                Text("Sesinden tanındı")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-        }
-        .onAppear { name = speaker.name ?? "" }
-        .onChange(of: speaker.name) { _, new in name = new ?? "" }
-    }
-}
+// MARK: - Transcript
 
 private struct MeetingTranscriptView: View {
+    @Environment(AppState.self) private var appState
     let meeting: MeetingSession
+    let isCurrent: Bool
     @Binding var scrollTarget: UUID?
     var focusedNote: FocusState<UUID?>.Binding
     @State private var query = ""
+    @State private var searching = false
     @FocusState private var searchFocused: Bool
     /// Off after a jump or a search, so new lines don't pull the view away.
     @State private var followLive = true
@@ -469,7 +672,6 @@ private struct MeetingTranscriptView: View {
     /// Lines already on screen when the view opened, or fully revealed since: shown at once.
     @State private var revealed: Set<UUID> = []
     private let clock = MeetingMarkdown.formatter("HH:mm")
-    private let fullClock = MeetingMarkdown.formatter("HH:mm:ss")
 
     private struct Turn: Identifiable {
         let speakerID: Int
@@ -491,8 +693,10 @@ private struct MeetingTranscriptView: View {
         return turns
     }
 
+    private var trimmedQuery: String { query.trimmingCharacters(in: .whitespaces) }
+
     private var matches: [MeetingLine] {
-        let q = query.trimmingCharacters(in: .whitespaces)
+        let q = trimmedQuery
         guard !q.isEmpty else { return [] }
         return meeting.lines.filter { $0.text.localizedStandardContains(q) || (meeting.speaker($0.speakerID)?.displayName.localizedStandardContains(q) ?? false) }
     }
@@ -500,76 +704,48 @@ private struct MeetingTranscriptView: View {
     private var canPlay: Bool { !meeting.isActive && meeting.audioURL != nil && meeting.audioStartedAt != nil }
 
     var body: some View {
-        VStack(spacing: 0) {
-            searchBar
-            Divider()
-            ScrollViewReader { proxy in
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 10) {
-                        if query.trimmingCharacters(in: .whitespaces).isEmpty {
-                            if let summary = meeting.summary { summaryBox(summary) }
-                            if meeting.lines.isEmpty {
-                                Text(meeting.isActive ? "Dinleniyor…" : "Hiç konuşma yazılmadı.")
-                                    .foregroundStyle(.secondary)
-                            }
-                            let noted = notedLineIDs
-                            ForEach(turns) { turn in
-                                turnView(turn, noted: noted)
-                            }
-                        } else {
-                            if matches.isEmpty {
-                                Text("Eşleşen cümle yok.").foregroundStyle(.secondary)
-                            }
-                            ForEach(matches) { line in
-                                Button {
-                                    query = ""
-                                    followLive = false
-                                    scrollTarget = line.id
-                                } label: {
-                                    VStack(alignment: .leading, spacing: 2) {
-                                        Text("\(speakerName(line.speakerID)) · \(clock.string(from: line.start))")
-                                            .font(.caption.weight(.semibold))
-                                            .foregroundStyle(color(for: meeting.speaker(line.speakerID)))
-                                        Text(line.text).foregroundStyle(.primary)
-                                    }
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                                    .contentShape(Rectangle())
-                                }
-                                .buttonStyle(.plain)
-                            }
-                        }
-                        Color.clear.frame(height: 1).id("bottom")
+        ScrollViewReader { proxy in
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 0) {
+                    MeetingHeader(meeting: meeting, isCurrent: isCurrent)
+                    if trimmedQuery.isEmpty {
+                        transcript
+                    } else {
+                        searchResults
                     }
-                    .padding(.horizontal, 28)
-                    .padding(.vertical, 20)
-                    .frame(maxWidth: 760, alignment: .leading)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                    Color.clear.frame(height: 1).id("bottom")
                 }
-                .overlay(alignment: .bottom) {
-                    if !followLive, meeting.isActive, query.isEmpty {
-                        Button {
+                .padding(.horizontal, 48)
+                .padding(.top, 8)
+                .padding(.bottom, 96)
+                .frame(maxWidth: 760, alignment: .leading)
+                .frame(maxWidth: .infinity)
+            }
+            .overlay(alignment: .bottom) {
+                VStack(spacing: 10) {
+                    if !followLive, meeting.isActive, trimmedQuery.isEmpty {
+                        IconButton(symbol: "arrow.down", help: "Canlıya dön", tint: Ink.text, size: 30) {
                             followLive = true
                             withAnimation { proxy.scrollTo("bottom", anchor: .bottom) }
-                        } label: {
-                            Label("Canlıya dön", systemImage: "arrow.down")
                         }
-                        .buttonStyle(.borderedProminent)
-                        .padding(12)
+                        .liquidGlass(in: Circle())
                     }
+                    controlBar
                 }
-                .onChange(of: meeting.lines.count) { _, _ in
-                    guard followLive, query.isEmpty else { return }
-                    withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo("bottom", anchor: .bottom) }
-                }
-                .onChange(of: scrollTarget) { _, target in
-                    guard let target else { return }
-                    followLive = false
-                    query = ""
-                    DispatchQueue.main.async {
-                        withAnimation { proxy.scrollTo(target, anchor: .center) }
-                        hovered = target
-                        scrollTarget = nil
-                    }
+                .padding(.bottom, 18)
+            }
+            .onChange(of: meeting.lines.count) { _, _ in
+                guard followLive, trimmedQuery.isEmpty else { return }
+                withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo("bottom", anchor: .bottom) }
+            }
+            .onChange(of: scrollTarget) { _, target in
+                guard let target else { return }
+                followLive = false
+                closeSearch()
+                DispatchQueue.main.async {
+                    withAnimation { proxy.scrollTo(target, anchor: .center) }
+                    hovered = target
+                    scrollTarget = nil
                 }
             }
         }
@@ -577,26 +753,154 @@ private struct MeetingTranscriptView: View {
         .onDisappear { player?.stop() }
     }
 
-    private var searchBar: some View {
-        HStack(spacing: 6) {
-            Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-            TextField("Ara (⌘F)", text: $query)
-                .textFieldStyle(.plain)
-                .focused($searchFocused)
-                .onExitCommand { query = ""; searchFocused = false }
-            if !query.isEmpty {
-                Button { query = "" } label: { Image(systemName: "xmark.circle.fill") }
-                    .buttonStyle(.borderless)
-                    .foregroundStyle(.secondary)
+    // MARK: Content
+
+    @ViewBuilder
+    private var transcript: some View {
+        if let summary = meeting.summary {
+            summarySection(summary)
+            Text("Konuşma")
+                .font(Ink.heading)
+                .foregroundStyle(Ink.text)
+                .padding(.top, 28)
+                .padding(.bottom, 12)
+        }
+        if meeting.lines.isEmpty {
+            Text(meeting.isActive ? "Dinleniyor…" : "Konuşma yazılmadı.")
+                .font(Ink.body)
+                .foregroundStyle(Ink.tertiary)
+                .padding(.top, 8)
+        }
+        let noted = notedLineIDs
+        ForEach(turns) { turn in
+            turnView(turn, noted: noted)
+        }
+    }
+
+    @ViewBuilder
+    private var searchResults: some View {
+        if matches.isEmpty {
+            Text("Eşleşme yok")
+                .font(Ink.body)
+                .foregroundStyle(Ink.tertiary)
+                .padding(.top, 8)
+        }
+        ForEach(matches) { line in
+            Button {
+                followLive = false
+                scrollTarget = line.id
+            } label: {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("\(speakerName(line.speakerID)) · \(clock.string(from: line.start))")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(color(for: meeting.speaker(line.speakerID)))
+                    Text(line.text)
+                        .font(Ink.body)
+                        .foregroundStyle(Ink.text)
+                }
+                .padding(.vertical, 8)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
             }
-            Button("") { searchFocused = true }
+            .buttonStyle(.plain)
+        }
+    }
+
+    // MARK: Control bar
+
+    /// One floating bar for everything: recording, search, folder.
+    private var controlBar: some View {
+        HStack(spacing: 4) {
+            if searching {
+                searchField
+            } else {
+                if meeting.isActive || meeting.state == .finishing {
+                    recordingControls
+                    Rectangle().fill(Ink.hairline).frame(width: 1, height: 18).padding(.horizontal, 4)
+                }
+                IconButton(symbol: "magnifyingglass", help: "Ara (⌘F)", action: openSearch)
+                if !meeting.isActive {
+                    IconButton(symbol: "folder", help: "Klasörde göster") {
+                        NSWorkspace.shared.activateFileViewerSelecting([meeting.transcriptURL])
+                    }
+                    .disabled(meeting.state == .finishing)
+                }
+            }
+            Button("", action: openSearch)
                 .keyboardShortcut("f", modifiers: .command)
                 .opacity(0)
                 .frame(width: 0, height: 0)
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 8)
+        .padding(.horizontal, 8)
+        .padding(.vertical, 6)
+        .liquidGlass(in: Capsule())
+        .shadow(color: .black.opacity(0.08), radius: 10, y: 3)
+        .animation(.easeOut(duration: 0.15), value: searching)
     }
+
+    @ViewBuilder
+    private var recordingControls: some View {
+        HStack(spacing: 7) {
+            if meeting.state == .finishing {
+                ProgressView().controlSize(.mini)
+            } else {
+                Circle()
+                    .fill(meeting.state == .paused ? Ink.warning : Ink.live)
+                    .frame(width: 8, height: 8)
+            }
+            TimelineView(.periodic(from: .now, by: 1)) { context in
+                Text(elapsed(meeting.startedAt, context.date))
+                    .font(.system(size: 13, weight: .medium).monospacedDigit())
+                    .foregroundStyle(Ink.text)
+            }
+            if meeting.pendingCount > 0 {
+                ProgressView()
+                    .controlSize(.mini)
+                    .help("\(meeting.pendingCount) konuşma yazılıyor")
+            }
+        }
+        .padding(.leading, 6)
+        .padding(.trailing, 4)
+        if meeting.isActive {
+            if meeting.state == .paused {
+                IconButton(symbol: "play.fill", help: "Devam et", tint: Ink.text) { meeting.resume() }
+            } else {
+                IconButton(symbol: "pause.fill", help: "Duraklat", tint: Ink.text) { meeting.pause() }
+                    .disabled(meeting.state != .running)
+            }
+            IconButton(symbol: "stop.fill", help: "Bitir ve kaydet", tint: Ink.live) { appState.stopMeeting() }
+                .disabled(meeting.state == .starting)
+        }
+    }
+
+    private var searchField: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "magnifyingglass")
+                .font(.system(size: 12))
+                .foregroundStyle(Ink.secondary)
+            TextField("Ara", text: $query)
+                .textFieldStyle(.plain)
+                .font(.system(size: 13))
+                .frame(width: 220)
+                .focused($searchFocused)
+                .onExitCommand(perform: closeSearch)
+            IconButton(symbol: "xmark", help: "Kapat (Esc)", size: 24, action: closeSearch)
+        }
+        .padding(.leading, 8)
+    }
+
+    private func openSearch() {
+        searching = true
+        DispatchQueue.main.async { searchFocused = true }
+    }
+
+    private func closeSearch() {
+        query = ""
+        searching = false
+        searchFocused = false
+    }
+
+    // MARK: Lines
 
     private var notedLineIDs: Set<UUID> {
         Set(meeting.notes.filter { !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
@@ -609,14 +913,14 @@ private struct MeetingTranscriptView: View {
 
     private func turnView(_ turn: Turn, noted: Set<UUID>) -> some View {
         let speaker = meeting.speaker(turn.speakerID)
-        return VStack(alignment: .leading, spacing: 3) {
-            HStack(spacing: 8) {
+        return VStack(alignment: .leading, spacing: 4) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Button {
                     renameText = speaker?.name ?? ""
                     renaming = turn.id
                 } label: {
                     Text(speaker?.displayName ?? "Konuşmacı \(turn.speakerID)")
-                        .font(.callout.weight(.semibold))
+                        .font(.system(size: 13, weight: .semibold))
                         .foregroundStyle(color(for: speaker))
                 }
                 .buttonStyle(.plain)
@@ -633,15 +937,15 @@ private struct MeetingTranscriptView: View {
                         }
                 }
                 Text(clock.string(from: turn.start))
-                    .font(.caption.monospacedDigit())
-                    .foregroundStyle(.tertiary)
+                    .font(.system(size: 11.5).monospacedDigit())
+                    .foregroundStyle(Ink.tertiary)
             }
             ForEach(turn.lines) { line in
                 lineRow(line, noted: noted.contains(line.id))
                     .id(line.id)
             }
         }
-        .padding(.vertical, 4)
+        .padding(.vertical, 10)
     }
 
     private func lineRow(_ line: MeetingLine, noted: Bool) -> some View {
@@ -649,6 +953,7 @@ private struct MeetingTranscriptView: View {
             if editing == line.id {
                 TextField("", text: $editText, axis: .vertical)
                     .textFieldStyle(.roundedBorder)
+                    .font(Ink.body)
                     .onSubmit {
                         meeting.editLine(line.id, text: editText)
                         editing = nil
@@ -658,22 +963,25 @@ private struct MeetingTranscriptView: View {
                 RevealText(text: line.text, animate: meeting.isActive && !revealed.contains(line.id)) {
                     revealed.insert(line.id)
                 }
-                    .font(.body)
-                    .lineSpacing(3)
+                    .font(Ink.body)
+                    .foregroundStyle(Ink.text)
+                    .lineSpacing(5)
                     .textSelection(.enabled)
                     .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 4)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 1)
                     .background(
-                        (playing == line.id ? Color.accentColor.opacity(0.15) : hovered == line.id ? Color.primary.opacity(0.05) : .clear),
-                        in: RoundedRectangle(cornerRadius: 4)
+                        (playing == line.id ? Color.accentColor.opacity(0.14) : hovered == line.id ? Ink.fill : .clear),
+                        in: RoundedRectangle(cornerRadius: 5)
                     )
                     .overlay(alignment: .leading) {
                         if noted {
-                            Rectangle().fill(Color.yellow.opacity(0.8)).frame(width: 2).offset(x: -6)
+                            Capsule().fill(Ink.note).frame(width: 2.5).offset(x: -8)
                                 .help("Bu sırada not aldın")
                         }
                     }
+                    .padding(.horizontal, -6)
                     .onTapGesture(count: 2) { startEditing(line) }
                 if hovered == line.id {
                     lineActions(line)
@@ -691,19 +999,13 @@ private struct MeetingTranscriptView: View {
     }
 
     private func lineActions(_ line: MeetingLine) -> some View {
-        HStack(spacing: 6) {
-            Button { quote(line) } label: { Image(systemName: "note.text.badge.plus") }
-                .help("Nota ekle")
-            Button { startEditing(line) } label: { Image(systemName: "pencil") }
-                .help("Düzelt (çift tıkla)")
+        HStack(spacing: 0) {
+            IconButton(symbol: "note.text.badge.plus", help: "Nota ekle", size: 22) { quote(line) }
+            IconButton(symbol: "pencil", help: "Düzelt (çift tıkla)", size: 22) { startEditing(line) }
             if canPlay {
-                Button { play(line) } label: { Image(systemName: playing == line.id ? "stop.fill" : "play.fill") }
-                    .help("Bu anı dinle")
+                IconButton(symbol: playing == line.id ? "stop.fill" : "play.fill", help: "Bu anı dinle", size: 22) { play(line) }
             }
         }
-        .buttonStyle(.borderless)
-        .foregroundStyle(.secondary)
-        .font(.caption)
     }
 
     private func quote(_ line: MeetingLine) {
@@ -739,42 +1041,58 @@ private struct MeetingTranscriptView: View {
         }
     }
 
-    private func summaryBox(_ summary: String) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text("Özet").font(.headline)
+    // MARK: Summary
+
+    private func summarySection(_ summary: String) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Özet")
+                .font(Ink.heading)
+                .foregroundStyle(Ink.text)
             Text((try? AttributedString(markdown: summary, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))) ?? AttributedString(summary))
+                .font(Ink.body)
+                .foregroundStyle(Ink.text)
+                .lineSpacing(5)
                 .textSelection(.enabled)
+                .fixedSize(horizontal: false, vertical: true)
             let todos = meeting.todos
             if !todos.isEmpty {
-                Divider().padding(.vertical, 4)
-                Text("Yapılacaklar").font(.subheadline.weight(.semibold))
+                Text("Yapılacaklar")
+                    .font(Ink.heading)
+                    .foregroundStyle(Ink.text)
+                    .padding(.top, 14)
                 ForEach(todos, id: \.self) { todo in
-                    HStack(alignment: .firstTextBaseline) {
-                        Text(todo).fixedSize(horizontal: false, vertical: true)
-                        Spacer(minLength: 8)
-                        if meeting.addedTodos.contains(todo) {
-                            Label("Eklendi", systemImage: "checkmark")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        } else {
-                            Button("Ekle") {
-                                Task {
-                                    todoError = await meeting.addTodoToReminders(todo)
-                                        ? nil : "Eklenemedi: Hatırlatıcılar izni yok."
-                                }
-                            }
-                            .controlSize(.small)
-                        }
-                    }
+                    todoRow(todo)
                 }
                 if let todoError {
-                    Text(todoError).font(.caption).foregroundStyle(.orange)
+                    Text(todoError)
+                        .font(Ink.small)
+                        .foregroundStyle(Ink.warning)
                 }
             }
         }
-        .padding(12)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 10))
+        .padding(.top, 10)
+    }
+
+    private func todoRow(_ todo: String) -> some View {
+        let added = meeting.addedTodos.contains(todo)
+        return HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Image(systemName: added ? "checkmark.circle.fill" : "circle")
+                .font(.system(size: 12))
+                .foregroundStyle(added ? Ink.secondary : Ink.tertiary)
+            Text(todo)
+                .font(Ink.body)
+                .foregroundStyle(Ink.text)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 8)
+            if !added {
+                IconButton(symbol: "plus", help: "Hatırlatıcılara ekle", size: 24) {
+                    Task {
+                        todoError = await meeting.addTodoToReminders(todo)
+                            ? nil : "Eklenemedi: Hatırlatıcılar izni yok."
+                    }
+                }
+            }
+        }
     }
 }
 

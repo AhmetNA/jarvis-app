@@ -348,7 +348,7 @@ private struct LiquidGlassContainer<Content: View>: View {
     }
 }
 
-private extension View {
+extension View {
     /// Liquid Glass on macOS 26+, falls back to a translucent material on older systems.
     @ViewBuilder
     func liquidGlass<S: Shape>(in shape: S, tint: Color? = nil, clear: Bool = false, interactive: Bool = false) -> some View {
