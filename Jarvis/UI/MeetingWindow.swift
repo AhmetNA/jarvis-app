@@ -146,7 +146,8 @@ struct MeetingView: View {
     @State private var history: [MeetingHistory.Entry] = []
     @State private var scrollTarget: UUID?
     @FocusState private var focusedNote: UUID?
-    @AppStorage("meetingSidebarShown") private var sidebarShown = true
+    /// Closed each time the window opens.
+    @State private var sidebarShown = false
 
     private var displayed: MeetingSession? { selected == nil ? appState.meeting : viewing }
 
@@ -547,6 +548,38 @@ private struct MeetingSpeakerRow: View {
     }
 }
 
+/// A speaker to merge into, in the rename popover.
+private struct SpeakerChoiceRow: View {
+    let speaker: MeetingSpeaker
+    let action: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 8) {
+                Circle().fill(color(for: speaker)).frame(width: 8, height: 8)
+                Text(speaker.displayName)
+                    .font(.system(size: 13))
+                    .foregroundStyle(Ink.text)
+                Spacer(minLength: 0)
+                if hovering {
+                    Image(systemName: "arrow.triangle.merge")
+                        .font(.system(size: 11))
+                        .foregroundStyle(Ink.secondary)
+                }
+            }
+            .padding(.horizontal, 6)
+            .padding(.vertical, 5)
+            .background(hovering ? Ink.fill : .clear, in: RoundedRectangle(cornerRadius: 5))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .focusEffectDisabled()
+        .help("\(speaker.displayName) ile birleştir")
+        .onHover { hovering = $0 }
+    }
+}
+
 // MARK: - Notes
 
 /// Notes beside the transcript: each shows when it was written and what was said meanwhile.
@@ -944,14 +977,7 @@ private struct MeetingTranscriptView: View {
                 .disabled(speaker?.isMe != false)
                 .help("İsim ver")
                 .popover(isPresented: Binding(get: { renaming == turn.id }, set: { if !$0 { renaming = nil } })) {
-                    TextField(speaker?.nickname ?? "İsim", text: $renameText)
-                        .textFieldStyle(.roundedBorder)
-                        .frame(width: 200)
-                        .padding(10)
-                        .onSubmit {
-                            meeting.rename(turn.speakerID, to: renameText)
-                            renaming = nil
-                        }
+                    renamePopover(turn.speakerID, placeholder: speaker?.nickname ?? "İsim")
                 }
                 Text(clock.string(from: turn.start))
                     .font(.system(size: 11.5).monospacedDigit())
@@ -963,6 +989,38 @@ private struct MeetingTranscriptView: View {
             }
         }
         .padding(.vertical, 10)
+    }
+
+    /// The speakers heard so far on top, one click merges into them; a new name below.
+    private func renamePopover(_ speakerID: Int, placeholder: String) -> some View {
+        let others = meeting.speakers.filter { speaker in
+            speaker.id != speakerID && meeting.lines.contains { $0.speakerID == speaker.id }
+        }
+        return VStack(alignment: .leading, spacing: 8) {
+            if !others.isEmpty {
+                Text("Aynı kişi")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(Ink.tertiary)
+                    .padding(.horizontal, 6)
+                VStack(spacing: 0) {
+                    ForEach(others) { other in
+                        SpeakerChoiceRow(speaker: other) {
+                            meeting.merge(speakerID, into: other.id)
+                            renaming = nil
+                        }
+                    }
+                }
+                Rectangle().fill(Ink.hairline).frame(height: 1).padding(.vertical, 2)
+            }
+            TextField(placeholder, text: $renameText)
+                .textFieldStyle(.roundedBorder)
+                .onSubmit {
+                    meeting.rename(speakerID, to: renameText)
+                    renaming = nil
+                }
+        }
+        .padding(10)
+        .frame(width: 230)
     }
 
     private func lineRow(_ line: MeetingLine, noted: Bool) -> some View {
