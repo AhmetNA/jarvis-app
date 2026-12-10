@@ -200,6 +200,20 @@ final class MeetingTests: XCTestCase {
         XCTAssertNil(slots.addVoice(threeSeconds, for: key), "no more rechecks once it is the user")
     }
 
+    func testOtherSlotOfSameStreamIsNeverJoined() {
+        var registry = MeetingSpeakerRegistry(ownProfile: [], library: [])
+        var slots = MeetingSlotSpeakers()
+        let a = MeetingSlotSpeakers.Key(source: .mic, slot: 0)
+        let b = MeetingSlotSpeakers.Key(source: .mic, slot: 2)
+        _ = slots.speaker(for: a, registry: &registry)
+        _ = slots.speaker(for: b, registry: &registry)
+        let first = slots.decide(a, embedding: voice(4), seconds: 3, registry: &registry).speaker
+        // Slot 2's voice print is close enough to join slot 0's speaker, but the diarizer
+        // already holds them apart.
+        let second = slots.decide(b, embedding: voice(4, seed: 2), seconds: 3, registry: &registry).speaker
+        XCTAssertNotEqual(first, second)
+    }
+
     func testUserMergeDecidesSlot() {
         var registry = MeetingSpeakerRegistry(ownProfile: [], library: [])
         var slots = MeetingSlotSpeakers()

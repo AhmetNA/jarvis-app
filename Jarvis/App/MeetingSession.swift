@@ -106,7 +106,6 @@ final class MeetingSession {
     private var registry: MeetingSpeakerRegistry
     private let transcriber: WhisperTranscriptionService?
     private let speakerModel: TargetSpeakerModelProvider?
-    private let diarizer: TargetSpeakerDiarizationService?
     @ObservationIgnored private var speakerStreams: [MeetingSource: MeetingSpeakerStream] = [:]
     @ObservationIgnored private var slots = MeetingSlotSpeakers()
     private let language: String
@@ -125,12 +124,11 @@ final class MeetingSession {
     var isActive: Bool { state == .starting || state == .running || state == .paused }
 
     init(transcriber: WhisperTranscriptionService, speakerModel: TargetSpeakerModelProvider,
-         diarizer: TargetSpeakerDiarizationService?, language: String,
+         language: String,
          micDeviceID: AudioDeviceID, ownProfile: [[Float]]) throws {
         startedAt = Date()
         self.transcriber = transcriber
         self.speakerModel = speakerModel
-        self.diarizer = diarizer
         self.language = language
         self.micDeviceID = micDeviceID
         capturesSystem = MeetingSettings.captureSystemAudio
@@ -177,7 +175,6 @@ final class MeetingSession {
         summaryMode = .off
         transcriber = nil
         speakerModel = nil
-        diarizer = nil
         language = ""
         micDeviceID = 0
         state = .finished
@@ -439,15 +436,12 @@ final class MeetingSession {
     /// One Sortformer stream per source, sharing the diarization model. Without it (model
     /// missing or failed to load) segments are assigned whole, by their own voice embedding.
     private func makeSpeakerStreams() async {
-        guard let diarizer else { return }
-        do {
-            try await diarizer.prepare(progressHandler: nil)
-            speakerStreams[.mic] = try await diarizer.makeMeetingSpeakerStream()
-            if capturesSystem { speakerStreams[.system] = try await diarizer.makeMeetingSpeakerStream() }
-        } catch {
-            owLog("[Meeting] Speaker stream unavailable, segments are assigned whole: \(error)")
-            speakerStreams = [:]
+        guard let streams = await MeetingSpeakerStream.make(count: capturesSystem ? 2 : 1) else {
+            owLog("[Meeting] Speaker stream unavailable, segments are assigned whole")
+            return
         }
+        speakerStreams[.mic] = streams[0]
+        if capturesSystem { speakerStreams[.system] = streams[1] }
     }
 
     private func handle(_ item: MeetingWork) async {

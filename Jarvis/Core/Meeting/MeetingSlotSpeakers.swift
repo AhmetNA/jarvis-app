@@ -60,7 +60,9 @@ struct MeetingSlotSpeakers {
                          registry: inout MeetingSpeakerRegistry) -> (speaker: Int, mergedPlaceholder: Int?) {
         let placeholder = placeholders.removeValue(forKey: key)
         let voice = pendingVoice.removeValue(forKey: key)
-        let id = registry.identify(embedding, seconds: seconds, source: key.source, placeholder: placeholder)
+        let others = Set(decided.filter { $0.key.source == key.source && $0.key != key }.map(\.value))
+        let id = registry.identify(embedding, seconds: seconds, source: key.source, placeholder: placeholder,
+                                   excluding: others)
         decided[key] = id
         if key.source == .mic, registry.hasOwnProfile, registry.speaker(id)?.isMe != true {
             recheckVoice[key] = voice ?? []

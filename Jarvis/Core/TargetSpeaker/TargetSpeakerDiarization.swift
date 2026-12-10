@@ -205,16 +205,9 @@ protocol TargetSpeakerDiarizationService: Sendable {
         segmentAcceptedRanges: [TargetSpeakerAcceptedRange],
         analysis: TargetSpeakerAnalysis?
     ) async throws -> TargetSpeakerDiarizationResult
-
-    /// A Sortformer of its own for one meeting source, sharing the loaded model.
-    func makeMeetingSpeakerStream() async throws -> MeetingSpeakerStream
 }
 
 extension TargetSpeakerDiarizationService {
-    func makeMeetingSpeakerStream() async throws -> MeetingSpeakerStream {
-        throw TargetSpeakerDiarizationError.notPrepared
-    }
-
     /// Alias kept as the natural call-site spelling for the integration worker.
     func filter(
         audioData: [Float],
@@ -285,11 +278,6 @@ final class FluidAudioTargetSpeakerDiarizationService: TargetSpeakerDiarizationS
     }
 }
 
-extension FluidAudioTargetSpeakerDiarizationService {
-    func makeMeetingSpeakerStream() async throws -> MeetingSpeakerStream {
-        try await runtime.makeMeetingSpeakerStream()
-    }
-}
 
 /// Alternate descriptive spelling for integration code and documentation.
 typealias FluidAudioSortformerTargetSpeakerDiarizationService =
@@ -299,7 +287,6 @@ private actor FluidAudioTargetSpeakerDiarizationRuntime {
     private let configuration: TargetSpeakerDiarizationConfiguration
     private let sortformerConfig = SortformerConfig.default
     private var sortformer: SortformerDiarizer?
-    private var sortformerModels: SortformerModels?
     private var embeddingDiarizer: DiarizerManager?
     private var preparationTask: Task<Void, Error>?
 
@@ -440,7 +427,6 @@ private actor FluidAudioTargetSpeakerDiarizationRuntime {
 
         self.embeddingDiarizer = embeddingDiarizer
         self.sortformer = sortformer
-        self.sortformerModels = sortformerModels
         owLog("[TargetSpeakerDiarization] All diarization models initialized successfully")
         progressHandler?(TargetSpeakerDiarizationPreparationProgress(
             phase: .ready,
@@ -471,8 +457,7 @@ private actor FluidAudioTargetSpeakerDiarizationRuntime {
         }
 
         do {
-            // Same queue as meeting streams: they share this model's input arrays.
-            let timeline = try MeetingSpeakerStream.modelQueue.sync { try sortformer.processComplete(audioData) }
+            let timeline = try sortformer.processComplete(audioData)
             let frames = makeFrames(from: timeline, audioSampleCount: audioData.count)
             let intervals = makeIntervals(from: frames)
             let targetSlot = try identifyTargetSlot(
@@ -490,14 +475,6 @@ private actor FluidAudioTargetSpeakerDiarizationRuntime {
             owLog("[TargetSpeakerDiarization] Processing failed error: \(error)")
             throw TargetSpeakerDiarizationError.processingFailed(String(describing: error))
         }
-    }
-
-    func makeMeetingSpeakerStream() throws -> MeetingSpeakerStream {
-        guard let sortformerModels else { throw TargetSpeakerDiarizationError.notPrepared }
-        let stream = SortformerDiarizer(config: sortformerConfig)
-        stream.initialize(models: sortformerModels)
-        return MeetingSpeakerStream(diarizer: stream, numSpeakers: sortformerConfig.numSpeakers,
-                                    activityThreshold: configuration.activityThreshold)
     }
 
     func diarizeAndFilter(

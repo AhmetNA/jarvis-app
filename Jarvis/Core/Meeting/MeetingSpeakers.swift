@@ -104,7 +104,11 @@ struct MeetingSpeakerRegistry {
 
     /// The speaker a voice belongs to: the user, someone already heard on this source, else
     /// `placeholder` (or a new speaker) taking this voice.
-    mutating func identify(_ embedding: [Float], seconds: Double, source: MeetingSource, placeholder: Int?) -> Int {
+    /// `excluding`: speakers another slot of the same stream already holds. The diarizer says
+    /// those are different voices, so a voice-print match must not join them (two people came
+    /// out under one name, 11 Dec 2026). The own-voice profile still can: it is enrolled evidence.
+    mutating func identify(_ embedding: [Float], seconds: Double, source: MeetingSource, placeholder: Int?,
+                           excluding: Set<Int> = []) -> Int {
         if let placeholder { placeholders.remove(placeholder) }
         let own = source == .mic && !ownProfile.isEmpty ? ownScore(embedding) : nil
         if let own, own >= Self.ownThreshold {
@@ -117,7 +121,7 @@ struct MeetingSpeakerRegistry {
         // "Ben" is a candidate too, by this meeting's own voice: segments of the user's voice
         // often score 0.39–0.46 against the enrolled profile, just under its gate, and each one
         // used to open a new speaker.
-        let candidates = speakers.filter { $0.source == source && $0.centroid != nil }
+        let candidates = speakers.filter { $0.source == source && $0.centroid != nil && !excluding.contains($0.id) }
         let best = candidates
             .map { ($0.id, Self.cosine(embedding, $0.centroid!)) }
             .max { $0.1 < $1.1 }
@@ -130,6 +134,7 @@ struct MeetingSpeakerRegistry {
             add(embedding, seconds: seconds, to: id)
         } else if let unheard = speakers.firstIndex(where: {
             $0.source == source && !$0.isMe && $0.centroid == nil && !placeholders.contains($0.id)
+                && !excluding.contains($0.id)
         }) {
             // A speaker opened by a short first segment gets its voice from this one.
             id = speakers[unheard].id
