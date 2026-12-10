@@ -108,6 +108,7 @@ final class MeetingSession {
     private let speakerModel: TargetSpeakerModelProvider?
     @ObservationIgnored private var speakerStreams: [MeetingSource: MeetingSpeakerStream] = [:]
     @ObservationIgnored private var slots = MeetingSlotSpeakers()
+    @ObservationIgnored private var diagnostics = MeetingDiagnostics()
     private let language: String
     private let micDeviceID: AudioDeviceID
     @ObservationIgnored private var mic: MeetingMicCapture?
@@ -244,7 +245,13 @@ final class MeetingSession {
     /// ScreenCaptureKit can stop when the screen locks or sleeps: the meeting goes on and the
     /// capture is restarted a little later.
     private func systemAudioFailed(_ message: String) {
-        owLog("[Meeting] System audio stopped: \(message)")
+        diagnostics.systemAudioFailures += 1
+        // It retries every 3 s; a refused permission would otherwise log forever.
+        if diagnostics.systemAudioFailures == 1 || message != diagnostics.lastSystemAudioError
+            || diagnostics.systemAudioFailures % 20 == 0 {
+            owLog("[Meeting] System audio stopped (\(diagnostics.systemAudioFailures)×): \(message)")
+        }
+        diagnostics.lastSystemAudioError = message
         systemAudioProblem = "Bilgisayar sesi kesildi, yeniden deneniyor: \(message)"
         let old = system
         system = nil
@@ -305,6 +312,7 @@ final class MeetingSession {
         save()
         onEnded?()
         owLog("[Meeting] Ended: \(lines.count) lines, \(speakers.count) speakers")
+        logDiagnostics()
 
         if summaryMode != .off, !lines.isEmpty {
             status = "Özet yazılıyor…"
@@ -447,48 +455,110 @@ final class MeetingSession {
     private func handle(_ item: MeetingWork) async {
         defer { pendingCount = max(0, pendingCount - 1) }
         guard let transcriber, speakerModel != nil else { return }
-        if let stream = speakerStreams[item.source],
-           let frames = await stream.frames(from: item.streamStart, to: item.streamStart + item.segment.seconds),
-           !frames.isEmpty {
-            await handleBySlots(item, frames: frames, transcriber: transcriber)
-            return
+        diagnostics.maxQueue = max(diagnostics.maxQueue, pendingCount)
+        diagnostics.sources[item.source, default: .init()].segments += 1
+        diagnostics.sources[item.source, default: .init()].speechSeconds += item.segment.seconds
+        defer {
+            let lag = Date().timeIntervalSince(item.start.addingTimeInterval(item.segment.seconds))
+            diagnostics.maxLag = max(diagnostics.maxLag, lag)
         }
+        var note = ""
+        if let stream = speakerStreams[item.source] {
+            let waited = Date()
+            let frames = await stream.frames(from: item.streamStart, to: item.streamStart + item.segment.seconds)
+            let covered = (frames?.last?.endTime ?? 0) / max(item.segment.seconds, 0.01)
+            if covered < MeetingDiagnostics.lateCoverage {
+                diagnostics.sources[item.source, default: .init()].lateSegments += 1
+            }
+            if let frames, !frames.isEmpty {
+                await handleBySlots(item, frames: frames, transcriber: transcriber,
+                                    waited: Date().timeIntervalSince(waited), covered: covered)
+                return
+            }
+            note = frames == nil ? " (speaker stream failed)"
+                : " (no speaker frames after \(Self.format(Date().timeIntervalSince(waited))) s)"
+        }
+        diagnostics.sources[item.source, default: .init()].wholeSegments += 1
         let samples = item.segment.samples
         let embedding = await embedding(samples, seconds: item.segment.seconds)
         let raw: String
+        let asrStart = Date()
         do {
             raw = try await transcriber.transcribe(audioData: samples, language: language, overlapSampleCount: 0)
         } catch {
+            diagnostics.transcriptionFailures += 1
             owLog("[Meeting] Transcription failed: \(error)")
             return
         }
+        let asr = Date().timeIntervalSince(asrStart)
+        diagnostics.asrSeconds += asr
         let text = Self.cleaned(raw)
-        guard !text.isEmpty else { return }
+        guard !text.isEmpty else {
+            diagnostics.sources[item.source, default: .init()].emptyDrops += 1
+            owLog("[Meeting] \(segmentTag(item)) whole\(note): asr \(Self.format(asr)) s, no text after cleanup: \(raw.prefix(60))")
+            return
+        }
         let speakerID = registry.assign(embedding: embedding, seconds: item.segment.seconds, source: item.source)
         addLine(source: item.source, start: item.start, end: item.start.addingTimeInterval(item.segment.seconds),
                 speakerID: speakerID, text: text)
+        owLog("[Meeting] \(segmentTag(item)) whole\(note): asr \(Self.format(asr)) s, queue \(pendingCount) → \(registry.speaker(speakerID)?.displayName ?? "?")")
         speakers = registry.speakers
         save()
+    }
+
+    /// "mic seg @41.2+13.0s": source, position in the speaker stream and length.
+    private func segmentTag(_ item: MeetingWork) -> String {
+        "\(item.source.rawValue) seg @\(Self.format(item.streamStart))+\(Self.format(item.segment.seconds))s"
+    }
+
+    private nonisolated static func format(_ value: Double) -> String { String(format: "%.1f", value) }
+
+    private func logDiagnostics() {
+        let totals = registry.speakers.compactMap { speaker -> MeetingDiagnostics.SpeakerTotal? in
+            let own = lines.filter { $0.speakerID == speaker.id }
+            guard !own.isEmpty else { return nil }
+            return .init(name: speaker.displayName, source: speaker.source, isMe: speaker.isMe, lines: own.count,
+                         seconds: own.reduce(0) { $0 + $1.end.timeIntervalSince($1.start) })
+        }
+        let duration = (endedAt ?? Date()).timeIntervalSince(startedAt)
+        for line in diagnostics.report(duration: duration, capturesSystem: capturesSystem,
+                                       hasSpeakerStream: !speakerStreams.isEmpty,
+                                       hasOwnProfile: registry.hasOwnProfile, bestOwnScore: registry.bestOwnScore,
+                                       undecidedSlots: slots.undecidedCount, speakers: totals) {
+            owLog(line)
+        }
     }
 
     /// One decode with word timings; each word goes to the stream slot speaking under it, and
     /// each run of one slot's words becomes a line under that slot's speaker.
     private func handleBySlots(_ item: MeetingWork, frames: [TargetSpeakerActivityFrame],
-                               transcriber: WhisperTranscriptionService) async {
+                               transcriber: WhisperTranscriptionService, waited: Double, covered: Double) async {
         let samples = item.segment.samples
         let timed: TimedTranscriptionResult
+        let asrStart = Date()
         do {
             timed = try await transcriber.transcribeMeeting(audioData: samples, language: language)
         } catch {
+            diagnostics.transcriptionFailures += 1
             owLog("[Meeting] Transcription failed: \(error)")
             return
         }
-        guard !Self.cleaned(timed.text).isEmpty else { return }
+        let asr = Date().timeIntervalSince(asrStart)
+        diagnostics.asrSeconds += asr
+        let overlap = frames.filter(\.isOverlap).reduce(0) { $0 + $1.endTime - $1.startTime }
+        diagnostics.sources[item.source, default: .init()].overlapSeconds += overlap
+        let frameNote = "frames \(Int(min(covered, 1) * 100))% (waited \(Self.format(waited)) s)"
+        guard !Self.cleaned(timed.text).isEmpty else {
+            diagnostics.sources[item.source, default: .init()].emptyDrops += 1
+            owLog("[Meeting] \(segmentTag(item)): asr \(Self.format(asr)) s, no text after cleanup: \(timed.text.prefix(60))")
+            return
+        }
         var people = MeetingTurns.people(in: frames)
         if people.isEmpty { people = MeetingTurns.people(in: frames, minimumSeconds: 0) }
         guard !people.isEmpty else {
             // Speech the stream heard no one in: the source's last speaker.
             let speakerID = registry.assign(embedding: nil, seconds: 0, source: item.source)
+            owLog("[Meeting] \(segmentTag(item)): asr \(Self.format(asr)) s, \(frameNote), no one active → last speaker \(registry.speaker(speakerID)?.displayName ?? "?")")
             addLine(source: item.source, start: item.start, end: item.start.addingTimeInterval(item.segment.seconds),
                     speakerID: speakerID, text: Self.cleaned(timed.text))
             speakers = registry.speakers
@@ -511,6 +581,7 @@ final class MeetingSession {
             if wasDecided {
                 if let change = slots.recheckOwnVoice(key, embedding: vector, seconds: seconds, registry: &registry) {
                     owLog("[Meeting] \(registry.speaker(change.from)?.displayName ?? "?") is the user's own voice → Ben")
+                    diagnostics.ownRechecks += 1
                     merge(change.from, into: change.me)
                 }
                 continue
@@ -533,11 +604,14 @@ final class MeetingSession {
             let end = turn.words.isEmpty ? item.start.addingTimeInterval(item.segment.seconds)
                 : item.start.addingTimeInterval(max(turn.end, turn.start))
             addLine(source: item.source, start: start, end: end, speakerID: speakerID, text: text)
-            written.append("slot \(turn.slot)→\(registry.speaker(speakerID)?.displayName ?? "?")")
+            written.append("\(turn.slot)→\(registry.speaker(speakerID)?.displayName ?? "?") \(turn.words.count)w")
         }
-        if turns.count > 1 || people.count > 1 {
-            owLog("[Meeting] \(item.source.rawValue) segment: people \(people), turns \(written.joined(separator: ", "))")
+        let active = people.map { slot in
+            "\(slot):" + Self.format(frames.filter { $0.activeSpeakerSlots.contains(slot) }.reduce(0) { $0 + $1.endTime - $1.startTime })
         }
+        owLog("[Meeting] \(segmentTag(item)): asr \(Self.format(asr)) s \(timed.words.count)w, \(frameNote), "
+              + "people [\(active.joined(separator: " "))] overlap \(Self.format(overlap)) s, queue \(pendingCount) | "
+              + written.joined(separator: ", "))
         speakers = registry.speakers
         save()
     }
@@ -563,7 +637,8 @@ final class MeetingSession {
         let near: (MeetingLine) -> Bool = { abs($0.start.timeIntervalSince(start)) <= MeetingEchoMatch.windowSeconds }
         if source == .mic, !isMe,
            lines.contains(where: { $0.source == .system && near($0) && MeetingEchoMatch.isEcho($0.text, text) }) {
-            owLog("[Meeting] Mic line dropped as echo of the call")
+            diagnostics.echoDrops += 1
+            owLog("[Meeting] Mic line dropped as echo of the call: \(text.prefix(60))")
             return
         }
         if source == .system {

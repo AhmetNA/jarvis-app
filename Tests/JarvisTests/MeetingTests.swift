@@ -214,6 +214,37 @@ final class MeetingTests: XCTestCase {
         XCTAssertNotEqual(first, second)
     }
 
+    func testDiagnosticsWarnOnMeaningfulProblems() {
+        var diagnostics = MeetingDiagnostics()
+        diagnostics.sources[.mic] = .init(segments: 10, speechSeconds: 100, overlapSeconds: 40, wholeSegments: 0,
+                                          lateSegments: 2, emptyDrops: 1)
+        diagnostics.systemAudioFailures = 7
+        diagnostics.lastSystemAudioError = "The user declined TCCs"
+        let speakers = (0..<5).map {
+            MeetingDiagnostics.SpeakerTotal(name: "S\($0)", source: .mic, isMe: false, lines: 2, seconds: 10)
+        }
+        let report = diagnostics.report(duration: 120, capturesSystem: true, hasSpeakerStream: true,
+                                        hasOwnProfile: true, bestOwnScore: 0.41, undecidedSlots: 1, speakers: speakers)
+        XCTAssertTrue(report[0].hasPrefix("[Meeting] Summary: "))
+        let warnings = report.dropFirst().joined(separator: "\n")
+        XCTAssertTrue(warnings.contains("40% overlap"))
+        XCTAssertTrue(warnings.contains("frames late on 2/10"))
+        XCTAssertTrue(warnings.contains("system audio stopped 7×: The user declined TCCs"))
+        XCTAssertTrue(warnings.contains("no speech heard from system audio"))
+        XCTAssertTrue(warnings.contains("mic: 5 voices"))
+        XCTAssertTrue(warnings.contains("1 voices never had 3 s alone"))
+        XCTAssertTrue(warnings.contains("best own score 0.41"))
+    }
+
+    func testDiagnosticsQuietOnCleanMeeting() {
+        var diagnostics = MeetingDiagnostics()
+        diagnostics.sources[.mic] = .init(segments: 6, speechSeconds: 60, overlapSeconds: 2)
+        let me = MeetingDiagnostics.SpeakerTotal(name: "Ben", source: .mic, isMe: true, lines: 6, seconds: 60)
+        let report = diagnostics.report(duration: 70, capturesSystem: false, hasSpeakerStream: true,
+                                        hasOwnProfile: true, bestOwnScore: 0.6, undecidedSlots: 0, speakers: [me])
+        XCTAssertEqual(report.count, 1, report.joined(separator: "\n"))
+    }
+
     func testUserMergeDecidesSlot() {
         var registry = MeetingSpeakerRegistry(ownProfile: [], library: [])
         var slots = MeetingSlotSpeakers()

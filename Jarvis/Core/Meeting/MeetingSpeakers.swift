@@ -54,6 +54,8 @@ struct MeetingSpeakerRegistry {
     private var placeholders: Set<Int> = []
     private var nextID = 1
     let ownProfile: [[Float]]
+    /// Highest own-voice score heard this meeting, for the end-of-meeting diagnostics.
+    private(set) var bestOwnScore: Float?
     let library: [MeetingVoice]
 
     init(ownProfile: [[Float]], library: [MeetingVoice]) {
@@ -85,6 +87,7 @@ struct MeetingSpeakerRegistry {
     mutating func meIfOwnVoice(_ embedding: [Float], seconds: Double) -> Int? {
         guard !ownProfile.isEmpty else { return nil }
         let own = ownScore(embedding)
+        bestOwnScore = max(bestOwnScore ?? own, own)
         owLog(String(format: "[Meeting] Speaker recheck: own %.2f over %.0f s", own, seconds))
         guard own >= Self.ownThreshold else { return nil }
         let me = speakers.first(where: \.isMe)?.id ?? newSpeaker(source: .mic, embedding: nil, seconds: 0, isMe: true)
@@ -111,6 +114,7 @@ struct MeetingSpeakerRegistry {
                            excluding: Set<Int> = []) -> Int {
         if let placeholder { placeholders.remove(placeholder) }
         let own = source == .mic && !ownProfile.isEmpty ? ownScore(embedding) : nil
+        if let own { bestOwnScore = max(bestOwnScore ?? own, own) }
         if let own, own >= Self.ownThreshold {
             let me = speakers.first(where: \.isMe)?.id ?? newSpeaker(source: .mic, embedding: nil, seconds: 0, isMe: true)
             add(embedding, seconds: seconds, to: me)

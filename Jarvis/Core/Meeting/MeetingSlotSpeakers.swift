@@ -23,6 +23,8 @@ struct MeetingSlotSpeakers {
     private var recheckVoice: [Key: [Float]] = [:]
 
     func isDecided(_ key: Key) -> Bool { decided[key] != nil }
+    /// Slots still under a placeholder name.
+    var undecidedCount: Int { placeholders.count }
 
     /// The speaker to write this slot's words under now.
     mutating func speaker(for key: Key, registry: inout MeetingSpeakerRegistry) -> Int {
