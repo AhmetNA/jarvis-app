@@ -178,6 +178,28 @@ final class MeetingTests: XCTestCase {
         XCTAssertNil(decision.mergedPlaceholder)
     }
 
+    func testMicSlotTakenForSomeoneElseBecomesMeOnRecheck() {
+        var registry = MeetingSpeakerRegistry(ownProfile: [voice(0), voice(0, seed: 1)], library: [])
+        var slots = MeetingSlotSpeakers()
+        let key = MeetingSlotSpeakers.Key(source: .mic, slot: 0)
+        _ = slots.speaker(for: key, registry: &registry)
+        let threeSeconds = [Float](repeating: 0, count: 48_000)
+        XCTAssertNotNil(slots.addVoice(threeSeconds, for: key))
+        // First 3 s score just under the gate: taken for someone else.
+        let weak = (0..<256).map { $0 == 0 ? Float(0.45) : ($0 == 5 ? 0.89 : 0) }
+        XCTAssertLessThan(MeetingSpeakerRegistry.cosine(weak, voice(0)), MeetingSpeakerRegistry.ownThreshold)
+        let first = slots.decide(key, embedding: weak, seconds: 3, registry: &registry).speaker
+        XCTAssertFalse(registry.speaker(first)!.isMe)
+        // At 6 s of voice the recheck runs, and the longer clip passes.
+        let six = slots.addVoice(threeSeconds, for: key)
+        XCTAssertEqual(six?.count, 96_000)
+        let change = slots.recheckOwnVoice(key, embedding: voice(0, seed: 3), seconds: 6, registry: &registry)
+        XCTAssertEqual(change?.from, first)
+        XCTAssertTrue(registry.speaker(change!.me)!.isMe)
+        XCTAssertEqual(slots.speaker(for: key, registry: &registry), change!.me)
+        XCTAssertNil(slots.addVoice(threeSeconds, for: key), "no more rechecks once it is the user")
+    }
+
     func testUserMergeDecidesSlot() {
         var registry = MeetingSpeakerRegistry(ownProfile: [], library: [])
         var slots = MeetingSlotSpeakers()

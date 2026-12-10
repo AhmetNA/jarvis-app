@@ -471,7 +471,8 @@ private actor FluidAudioTargetSpeakerDiarizationRuntime {
         }
 
         do {
-            let timeline = try sortformer.processComplete(audioData)
+            // Same queue as meeting streams: they share this model's input arrays.
+            let timeline = try MeetingSpeakerStream.modelQueue.sync { try sortformer.processComplete(audioData) }
             let frames = makeFrames(from: timeline, audioSampleCount: audioData.count)
             let intervals = makeIntervals(from: frames)
             let targetSlot = try identifyTargetSlot(

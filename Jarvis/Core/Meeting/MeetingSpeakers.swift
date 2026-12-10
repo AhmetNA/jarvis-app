@@ -80,6 +80,20 @@ struct MeetingSpeakerRegistry {
         return identify(embedding, seconds: seconds, source: source, placeholder: nil)
     }
 
+    /// "Ben" when this voice passes the own-voice gate, else nil. For a mic voice first taken for
+    /// someone else on too little audio.
+    mutating func meIfOwnVoice(_ embedding: [Float], seconds: Double) -> Int? {
+        guard !ownProfile.isEmpty else { return nil }
+        let own = ownScore(embedding)
+        owLog(String(format: "[Meeting] Speaker recheck: own %.2f over %.0f s", own, seconds))
+        guard own >= Self.ownThreshold else { return nil }
+        let me = speakers.first(where: \.isMe)?.id ?? newSpeaker(source: .mic, embedding: nil, seconds: 0, isMe: true)
+        add(embedding, seconds: seconds, to: me)
+        return me
+    }
+
+    var hasOwnProfile: Bool { !ownProfile.isEmpty }
+
     /// A speaker for a voice heard too briefly to identify yet; `identify` later gives it the voice
     /// or tells the caller which speaker it really is.
     mutating func placeholder(source: MeetingSource) -> Int {

@@ -512,7 +512,15 @@ final class MeetingSession {
             guard let voice = slots.addVoice(MeetingTurns.soloVoice(of: slot, frames: frames, samples: samples), for: key)
             else { continue }
             let seconds = Double(voice.count) / Double(MeetingSegmenter.sampleRate)
+            let wasDecided = slots.isDecided(key)
             guard let vector = await embedding(voice, seconds: seconds) else { continue }
+            if wasDecided {
+                if let change = slots.recheckOwnVoice(key, embedding: vector, seconds: seconds, registry: &registry) {
+                    owLog("[Meeting] \(registry.speaker(change.from)?.displayName ?? "?") is the user's own voice → Ben")
+                    merge(change.from, into: change.me)
+                }
+                continue
+            }
             let decision = slots.decide(key, embedding: vector, seconds: seconds, registry: &registry)
             if let placeholder = decision.mergedPlaceholder {
                 registry.merge(placeholder, into: decision.speaker)

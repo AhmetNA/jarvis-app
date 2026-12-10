@@ -8,11 +8,15 @@ import Foundation
 /// audio fed so far, pauses excluded).
 final class MeetingSpeakerStream: @unchecked Sendable {
     static let frameSeconds = TargetSpeakerDiarizationConfiguration.frameDuration
+    /// Every Sortformer run, meeting streams and dictation alike: the instances share one
+    /// loaded model, and FluidAudio reuses its input arrays on each call, so two runs at once
+    /// would overwrite each other's inputs.
+    static let modelQueue = DispatchQueue(label: "com.jarvis.sortformer", qos: .userInitiated)
 
     private let diarizer: SortformerDiarizer
     private let numSpeakers: Int
     private let activityThreshold: Float
-    private let queue = DispatchQueue(label: "com.jarvis.meeting-speakers", qos: .userInitiated)
+    private var queue: DispatchQueue { Self.modelQueue }
     private let lock = NSLock()
     /// Frame-major probabilities, `numSpeakers` per frame: confirmed ones, then the latest
     /// tentative tail that may still change.
