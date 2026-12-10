@@ -341,11 +341,13 @@ final class MeetingSession {
 
     /// Appends a transcript line as a quote to the last note (or a new one); returns that note.
     @discardableResult
-    func quoteIntoNote(_ lineID: UUID) -> UUID? {
-        guard let line = lines.first(where: { $0.id == lineID }) else { return nil }
+    func quoteIntoNote(_ lineIDs: [UUID]) -> UUID? {
+        let quoted = lines.filter { lineIDs.contains($0.id) }
+        guard let line = quoted.first else { return nil }
         let target = lastNoteID.flatMap { id in notes.contains { $0.id == id } ? id : nil } ?? addNote()
         let who = speaker(line.speakerID)?.displayName ?? "Konuşmacı \(line.speakerID)"
-        let quote = "«\(line.text)» (\(who), \(MeetingMarkdown.formatter("HH:mm").string(from: line.start)))"
+        let said = quoted.map(\.text).joined(separator: " ")
+        let quote = "«\(said)» (\(who), \(MeetingMarkdown.formatter("HH:mm").string(from: line.start)))"
         let old = notes.first { $0.id == target }?.text ?? ""
         editNote(target, text: old.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? quote + "\n" : old + (old.hasSuffix("\n") ? "" : "\n") + quote + "\n")
         return target
@@ -372,10 +374,17 @@ final class MeetingSession {
 
     // MARK: - Lines, audio, to-dos
 
-    func editLine(_ id: UUID, text: String) {
+    /// A corrected paragraph: its text goes into the first line, which then spans them all.
+    func editLines(_ ids: [UUID], text: String) {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, let index = lines.firstIndex(where: { $0.id == id }), lines[index].text != trimmed else { return }
-        lines[index].text = trimmed
+        let group = lines.filter { ids.contains($0.id) }
+        guard !trimmed.isEmpty, let first = group.first, group.map(\.text).joined(separator: " ") != trimmed,
+              let index = lines.firstIndex(where: { $0.id == first.id }) else { return }
+        let end = group.map(\.end).max() ?? first.end
+        lines[index] = MeetingLine(id: first.id, start: first.start, end: end, source: first.source,
+                                   speakerID: first.speakerID, text: trimmed)
+        let merged = Set(group.dropFirst().map(\.id))
+        lines.removeAll { merged.contains($0.id) }
         save()
     }
 

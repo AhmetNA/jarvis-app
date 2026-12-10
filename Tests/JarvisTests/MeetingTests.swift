@@ -184,4 +184,26 @@ final class MeetingTests: XCTestCase {
         XCTAssertTrue(chunks.allSatisfy { $0.count <= 1_000 })
         XCTAssertEqual(chunks.joined(separator: "\n"), text)
     }
+
+    private func line(_ text: String, at start: Double, length: Double = 3) -> MeetingLine {
+        let base = Date(timeIntervalSince1970: 0)
+        return MeetingLine(id: UUID(), start: base.addingTimeInterval(start), end: base.addingTimeInterval(start + length),
+                           source: .mic, speakerID: 1, text: text)
+    }
+
+    func testParagraphsJoinShortPausesAndSplitOnLongOnes() {
+        let lines = [line("Merhaba.", at: 0), line("Nasılsın?", at: 4), line("Yeni konu.", at: 12)]
+        XCTAssertEqual(MeetingParagraph.split(lines).map(\.text), ["Merhaba. Nasılsın?", "Yeni konu."])
+    }
+
+    func testParagraphsStayShort() {
+        let sentence = String(repeating: "kelime ", count: 15) + "son."
+        let unended = String(repeating: "kelime ", count: 20)
+        let ended = (0..<20).map { line(sentence, at: Double($0) * 3.5) }
+        let open = (0..<20).map { line(unended, at: Double($0) * 3.5) }
+        for paragraphs in [MeetingParagraph.split(ended), MeetingParagraph.split(open)] {
+            XCTAssertGreaterThan(paragraphs.count, 1)
+            XCTAssertTrue(paragraphs.allSatisfy { $0.text.count <= MeetingParagraph.hardLimit })
+        }
+    }
 }

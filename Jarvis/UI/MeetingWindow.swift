@@ -728,6 +728,7 @@ private struct MeetingTranscriptView: View {
         let start: Date
         var lines: [MeetingLine]
         var id: UUID { lines[0].id }
+        var paragraphs: [MeetingParagraph] { MeetingParagraph.split(lines) }
     }
 
     /// Consecutive lines of one speaker under one name.
@@ -792,9 +793,11 @@ private struct MeetingTranscriptView: View {
                 guard let target else { return }
                 followLive = false
                 closeSearch()
+                // Lines sit inside paragraphs; jump to the paragraph holding this one.
+                let paragraph = turns.lazy.flatMap(\.paragraphs).first { $0.ids.contains(target) }?.id ?? target
                 DispatchQueue.main.async {
-                    withAnimation { proxy.scrollTo(target, anchor: .center) }
-                    hovered = target
+                    withAnimation { proxy.scrollTo(paragraph, anchor: .center) }
+                    hovered = paragraph
                     scrollTarget = nil
                 }
             }
@@ -983,9 +986,11 @@ private struct MeetingTranscriptView: View {
                     .font(.system(size: 11.5).monospacedDigit())
                     .foregroundStyle(Ink.tertiary)
             }
-            ForEach(turn.lines) { line in
-                lineRow(line, noted: noted.contains(line.id))
-                    .id(line.id)
+            VStack(alignment: .leading, spacing: 10) {
+                ForEach(turn.paragraphs) { paragraph in
+                    paragraphRow(paragraph, noted: paragraph.ids.contains(where: noted.contains))
+                        .id(paragraph.id)
+                }
             }
         }
         .padding(.vertical, 10)
@@ -1023,20 +1028,20 @@ private struct MeetingTranscriptView: View {
         .frame(width: 230)
     }
 
-    private func lineRow(_ line: MeetingLine, noted: Bool) -> some View {
+    private func paragraphRow(_ paragraph: MeetingParagraph, noted: Bool) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 6) {
-            if editing == line.id {
+            if editing == paragraph.id {
                 TextField("", text: $editText, axis: .vertical)
                     .textFieldStyle(.roundedBorder)
                     .font(Ink.body)
                     .onSubmit {
-                        meeting.editLine(line.id, text: editText)
+                        meeting.editLines(paragraph.ids, text: editText)
                         editing = nil
                     }
                     .onExitCommand { editing = nil }
             } else {
-                RevealText(text: line.text, animate: meeting.isActive && !revealed.contains(line.id)) {
-                    revealed.insert(line.id)
+                RevealText(text: paragraph.text, from: revealFrom(paragraph)) {
+                    revealed.formUnion(paragraph.ids)
                 }
                     .font(Ink.body)
                     .foregroundStyle(Ink.text)
@@ -1047,7 +1052,7 @@ private struct MeetingTranscriptView: View {
                     .padding(.horizontal, 6)
                     .padding(.vertical, 1)
                     .background(
-                        (playing == line.id ? Color.accentColor.opacity(0.14) : hovered == line.id ? Ink.fill : .clear),
+                        (playing == paragraph.id ? Color.accentColor.opacity(0.14) : hovered == paragraph.id ? Ink.fill : .clear),
                         in: RoundedRectangle(cornerRadius: 5)
                     )
                     .overlay(alignment: .leading) {
@@ -1057,57 +1062,65 @@ private struct MeetingTranscriptView: View {
                         }
                     }
                     .padding(.horizontal, -6)
-                    .onTapGesture(count: 2) { startEditing(line) }
-                if hovered == line.id {
-                    lineActions(line)
+                    .onTapGesture(count: 2) { startEditing(paragraph) }
+                if hovered == paragraph.id {
+                    paragraphActions(paragraph)
                 }
             }
         }
         .onHover { inside in
-            if inside { hovered = line.id } else if hovered == line.id { hovered = nil }
+            if inside { hovered = paragraph.id } else if hovered == paragraph.id { hovered = nil }
         }
         .contextMenu {
-            Button("Nota ekle") { quote(line) }
-            Button("Düzelt") { startEditing(line) }
-            if canPlay { Button("Dinle") { play(line) } }
+            Button("Nota ekle") { quote(paragraph) }
+            Button("Düzelt") { startEditing(paragraph) }
+            if canPlay { Button("Dinle") { play(paragraph) } }
         }
     }
 
-    private func lineActions(_ line: MeetingLine) -> some View {
+    /// Words of the paragraph already on screen; nil when nothing new is being revealed.
+    private func revealFrom(_ paragraph: MeetingParagraph) -> Int? {
+        guard meeting.isActive else { return nil }
+        let shown = paragraph.lines.prefix { revealed.contains($0.id) }
+        return shown.reduce(0) { $0 + $1.text.split(separator: " ").count }
+    }
+
+    private func paragraphActions(_ paragraph: MeetingParagraph) -> some View {
         HStack(spacing: 0) {
-            IconButton(symbol: "note.text.badge.plus", help: "Nota ekle", size: 22) { quote(line) }
-            IconButton(symbol: "pencil", help: "Düzelt (çift tıkla)", size: 22) { startEditing(line) }
+            IconButton(symbol: "note.text.badge.plus", help: "Nota ekle", size: 22) { quote(paragraph) }
+            IconButton(symbol: "pencil", help: "Düzelt (çift tıkla)", size: 22) { startEditing(paragraph) }
             if canPlay {
-                IconButton(symbol: playing == line.id ? "stop.fill" : "play.fill", help: "Bu anı dinle", size: 22) { play(line) }
+                IconButton(symbol: playing == paragraph.id ? "stop.fill" : "play.fill", help: "Bu anı dinle", size: 22) { play(paragraph) }
             }
         }
     }
 
-    private func quote(_ line: MeetingLine) {
-        if let id = meeting.quoteIntoNote(line.id) { focusedNote.wrappedValue = id }
+    private func quote(_ paragraph: MeetingParagraph) {
+        if let id = meeting.quoteIntoNote(paragraph.ids) { focusedNote.wrappedValue = id }
     }
 
-    private func startEditing(_ line: MeetingLine) {
-        editText = line.text
-        editing = line.id
+    private func startEditing(_ paragraph: MeetingParagraph) {
+        editText = paragraph.text
+        editing = paragraph.id
     }
 
-    private func play(_ line: MeetingLine) {
+    private func play(_ paragraph: MeetingParagraph) {
         stopPlayback?.cancel()
-        if playing == line.id {
+        if playing == paragraph.id {
             player?.stop()
             playing = nil
             return
         }
-        guard let url = meeting.audioURL, let offset = meeting.audioOffset(of: line) else { return }
+        guard let first = paragraph.lines.first, let last = paragraph.lines.last,
+              let url = meeting.audioURL, let offset = meeting.audioOffset(of: first) else { return }
         if player?.url != url {
             player = try? AVAudioPlayer(contentsOf: url)
         }
         guard let player else { return }
         player.currentTime = min(offset, player.duration)
         player.play()
-        playing = line.id
-        let length = line.end.timeIntervalSince(line.start) + 0.8
+        playing = paragraph.id
+        let length = last.end.timeIntervalSince(first.start) + 0.8
         stopPlayback = Task { @MainActor in
             try? await Task.sleep(for: .seconds(length))
             guard !Task.isCancelled else { return }
@@ -1171,42 +1184,74 @@ private struct MeetingTranscriptView: View {
     }
 }
 
-/// A new transcript line appearing word by word instead of all at once. Hidden words keep
-/// their space, so the paragraph doesn't reflow while it fills in.
+/// A paragraph filling in word by word as new lines join it. Hidden words keep their space,
+/// so the paragraph doesn't reflow while it fills in.
 private struct RevealText: View {
     let text: String
-    let animate: Bool
+    /// Words already shown; nil shows everything at once.
+    let from: Int?
     let onDone: () -> Void
-    @State private var shown: Int?
-
-    init(text: String, animate: Bool, onDone: @escaping () -> Void) {
-        self.text = text
-        self.animate = animate
-        self.onDone = onDone
-        // Start hidden so a new line doesn't flash in full before revealing.
-        _shown = State(initialValue: animate ? 0 : nil)
-    }
+    /// How far the reveal got, and for which text.
+    @State private var progress: (text: String, count: Int)?
 
     private var words: [Substring] { text.split(separator: " ", omittingEmptySubsequences: true) }
 
     var body: some View {
-        let count = shown ?? words.count
+        let total = words.count
+        let count: Int = {
+            guard let from else { return total }
+            if let progress, progress.text == text { return progress.count }
+            return min(from, total)
+        }()
         let visible = words.prefix(count).joined(separator: " ")
         let rest = words.dropFirst(count).joined(separator: " ")
         (Text(visible) + Text(rest.isEmpty ? "" : (visible.isEmpty ? "" : " ") + rest).foregroundStyle(.clear))
             .task(id: text) {
-                guard animate else { shown = nil; return }
-                let total = words.count
-                // About 15 words a second, but never longer than 2 s per line.
-                let step = min(0.07, 2.0 / Double(max(total, 1)))
-                for index in 0...total {
-                    withAnimation(.easeOut(duration: 0.12)) { shown = index }
+                guard let from, from < total else { return }
+                // About 15 words a second, but never longer than 2 s per new line.
+                let step = min(0.07, 2.0 / Double(max(total - from, 1)))
+                for index in from...total {
+                    withAnimation(.easeOut(duration: 0.12)) { progress = (text, index) }
                     try? await Task.sleep(for: .seconds(step))
                     if Task.isCancelled { return }
                 }
-                shown = nil
                 onDone()
             }
+    }
+}
+
+/// Consecutive lines of one speaker read as paragraphs instead of a line per pause.
+struct MeetingParagraph: Identifiable {
+    /// About five lines: the next sentence end closes the paragraph.
+    static let softLimit = 360
+    /// Never longer than this, even with no sentence end.
+    static let hardLimit = 520
+    /// A longer silence starts a new paragraph.
+    static let pauseLimit: TimeInterval = 4
+
+    var lines: [MeetingLine]
+    var id: UUID { lines[0].id }
+    var ids: [UUID] { lines.map(\.id) }
+    var text: String { lines.map(\.text).joined(separator: " ") }
+
+    static func split(_ lines: [MeetingLine]) -> [MeetingParagraph] {
+        var paragraphs: [MeetingParagraph] = []
+        var length = 0
+        for line in lines {
+            if let last = paragraphs.last?.lines.last {
+                let pause = line.start.timeIntervalSince(last.end)
+                let endsSentence = last.text.last.map { ".?!…".contains($0) } ?? false
+                let full = length + 1 + line.text.count > hardLimit || (length >= softLimit && endsSentence)
+                if pause <= pauseLimit, !full {
+                    paragraphs[paragraphs.count - 1].lines.append(line)
+                    length += 1 + line.text.count
+                    continue
+                }
+            }
+            paragraphs.append(MeetingParagraph(lines: [line]))
+            length = line.text.count
+        }
+        return paragraphs
     }
 }
 
