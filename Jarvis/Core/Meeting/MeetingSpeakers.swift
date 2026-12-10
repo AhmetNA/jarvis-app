@@ -75,13 +75,18 @@ struct MeetingSpeakerRegistry {
             if let last = lastSpeaker[source] { return last }
             return newSpeaker(source: source, embedding: embedding, seconds: seconds, isMe: false)
         }
-        if source == .mic, !ownProfile.isEmpty, ownScore(embedding) >= Self.ownThreshold {
+        let own = source == .mic && !ownProfile.isEmpty ? ownScore(embedding) : nil
+        if let own, own >= Self.ownThreshold {
             let me = speakers.first(where: \.isMe)?.id ?? newSpeaker(source: .mic, embedding: nil, seconds: 0, isMe: true)
             add(embedding, seconds: seconds, to: me)
             lastSpeaker[source] = me
+            owLog(String(format: "[Meeting] Speaker: own %.2f → Ben", own))
             return me
         }
-        let candidates = speakers.filter { $0.source == source && !$0.isMe && $0.centroid != nil }
+        // "Ben" is a candidate too, by this meeting's own voice: segments of the user's voice
+        // often score 0.39–0.46 against the enrolled profile, just under its gate, and each one
+        // used to open a new speaker.
+        let candidates = speakers.filter { $0.source == source && $0.centroid != nil }
         let best = candidates
             .map { ($0.id, Self.cosine(embedding, $0.centroid!)) }
             .max { $0.1 < $1.1 }
@@ -96,6 +101,10 @@ struct MeetingSpeakerRegistry {
         } else {
             id = newSpeaker(source: source, embedding: embedding, seconds: seconds, isMe: false)
         }
+        owLog(String(format: "[Meeting] Speaker: own %@ best %@ %.2f → %@",
+                     own.map { String(format: "%.2f", $0) } ?? "-",
+                     best.flatMap { speaker($0.0)?.displayName } ?? "-", best?.1 ?? 0,
+                     speaker(id)?.displayName ?? "?"))
         lastSpeaker[source] = id
         matchLibraryIfReady(id)
         return id

@@ -29,10 +29,25 @@ final class MeetingTests: XCTestCase {
         var segmenter = MeetingSegmenter()
         var segments = segmenter.ingest(tone(20))
         XCTAssertEqual(segments.count, 1)
-        XCTAssertEqual(segments.first?.seconds ?? 0, MeetingSegmenter.maximumSeconds, accuracy: 0.05)
+        // Cut at the quietest frame of the last 1.5 s; nothing is lost between the two.
+        let first = segments.first?.seconds ?? 0
+        XCTAssertGreaterThanOrEqual(first, MeetingSegmenter.maximumSeconds - MeetingSegmenter.splitSearchSeconds)
+        XCTAssertLessThanOrEqual(first, MeetingSegmenter.maximumSeconds)
         if let last = segmenter.flush() { segments.append(last) }
         guard segments.count == 2 else { return XCTFail("expected 2 segments, got \(segments.count)") }
-        XCTAssertEqual(segments[1].seconds, 5, accuracy: 0.1)
+        XCTAssertEqual(segments[1].startSample, segments[0].startSample + segments[0].samples.count)
+        XCTAssertEqual(segments[0].seconds + segments[1].seconds, 20, accuracy: 0.05)
+    }
+
+    func testSegmenterCutsLongSpeechAtQuietMoment() {
+        var segmenter = MeetingSegmenter()
+        // A 60 ms dip at 14 s, too short to end the segment, is where the 15 s limit cuts.
+        var segments = segmenter.ingest(tone(14) + silence(0.06) + tone(3))
+        if let last = segmenter.flush() { segments.append(last) }
+        guard segments.count == 2 else { return XCTFail("expected 2 segments, got \(segments.count)") }
+        XCTAssertEqual(segments[0].seconds, 14, accuracy: 0.06)
+        XCTAssertEqual(Double(segments[1].startSample) / 16_000, 14, accuracy: 0.06)
+        XCTAssertEqual(segments[1].voicedSeconds, 3, accuracy: 0.1)
     }
 
     func testSegmenterDropsClicks() {
@@ -64,6 +79,19 @@ final class MeetingTests: XCTestCase {
         XCTAssertEqual(a, a2)
         XCTAssertNotEqual(a, b)
         XCTAssertEqual(short, b, "a short segment stays with the source's last speaker")
+    }
+
+    func testOwnVoiceBelowProfileGateStaysMe() {
+        // Profile on axis 0; this meeting the user's voice leans towards axis 3, so later segments
+        // score under the profile gate but still match "Ben" from earlier in the meeting.
+        var registry = MeetingSpeakerRegistry(ownProfile: [voice(0), voice(0, seed: 1)], library: [])
+        let mine = (0..<256).map { $0 == 0 ? Float(0.8) : ($0 == 3 ? 0.6 : 0) }
+        let me = registry.assign(embedding: mine, seconds: 3, source: .mic)
+        XCTAssertTrue(registry.speaker(me)!.isMe)
+        let weaker = (0..<256).map { $0 == 0 ? Float(0.4) : ($0 == 3 ? 0.9 : 0) }
+        XCTAssertLessThan(MeetingSpeakerRegistry.cosine(weaker, voice(0)), MeetingSpeakerRegistry.ownThreshold)
+        XCTAssertEqual(registry.assign(embedding: weaker, seconds: 3, source: .mic), me)
+        XCTAssertEqual(registry.speakers.count, 1)
     }
 
     func testSystemAudioIsNeverMe() {
@@ -175,6 +203,13 @@ final class MeetingTests: XCTestCase {
         XCTAssertEqual(MeetingSession.cleaned("Altyazı M.K."), "")
         XCTAssertEqual(MeetingSession.cleaned(" ... "), "")
         XCTAssertEqual(MeetingSession.cleaned(" Bütçeyi konuşalım. "), "Bütçeyi konuşalım.")
+    }
+
+    func testCleanedCollapsesLoopsInsideAWord() {
+        // Logged decodes from 10 Dec 2026.
+        XCTAssertEqual(MeetingSession.cleaned("Selamünaleyküm" + String(repeating: "ün", count: 60)), "Selamünaleykümün")
+        XCTAssertEqual(MeetingSession.cleaned("N" + String(repeating: "ön", count: 70) + "ö"), "Nö")
+        XCTAssertEqual(MeetingSession.cleaned("Hahaha, çok iyi. Anneannem geldi."), "Hahaha, çok iyi. Anneannem geldi.")
     }
 
     func testSummaryChunksKeepLinesWhole() {

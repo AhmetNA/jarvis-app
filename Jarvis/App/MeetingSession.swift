@@ -458,7 +458,7 @@ final class MeetingSession {
 
     /// Whisper's usual inventions on noise or silence, and the forbidden artifacts.
     nonisolated static func cleaned(_ raw: String) -> String {
-        let text = TranscriptSanitizer.removeForbiddenArtifacts(from: raw)
+        let text = collapsedSyllableLoops(TranscriptSanitizer.removeForbiddenArtifacts(from: raw))
             .trimmingCharacters(in: .whitespacesAndNewlines)
         let lower = text.lowercased(with: Locale(identifier: "tr_TR"))
         let inventions = ["altyazı m.k", "altyazı: m.k", "izlediğiniz için teşekkür", "abone olmayı unutmayın",
@@ -467,6 +467,19 @@ final class MeetingSession {
         guard text.contains(where: { $0.isLetter || $0.isNumber }) else { return "" }
         return text
     }
+
+    /// Whisper sometimes loops inside a single word ("Selamünaleykümününününün…", "Nönönönö…",
+    /// compression ratio 26–58 on both decode passes, 10 Dec 2026). The word-level loop collapse
+    /// can't see that; this keeps one copy of a 1–4 letter unit repeated five or more times.
+    nonisolated static func collapsedSyllableLoops(_ text: String) -> String {
+        let range = NSRange(text.startIndex..., in: text)
+        return syllableLoop.stringByReplacingMatches(in: text, range: range, withTemplate: "$1")
+    }
+
+    // NSRegularExpression is safe to share across threads.
+    private nonisolated(unsafe) static let syllableLoop = try! NSRegularExpression(
+        pattern: #"(\p{L}{1,4}?)\1{4,}"#, options: [.caseInsensitive]
+    )
 
     // MARK: - Saving
 
