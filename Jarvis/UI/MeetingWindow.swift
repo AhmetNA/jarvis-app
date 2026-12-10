@@ -111,6 +111,7 @@ private struct IconButton: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .focusEffectDisabled()
         .opacity(isEnabled ? 1 : 0.35)
         .help(help)
         .onHover { hovering = $0 }
@@ -145,6 +146,7 @@ struct MeetingView: View {
     @State private var history: [MeetingHistory.Entry] = []
     @State private var scrollTarget: UUID?
     @FocusState private var focusedNote: UUID?
+    @AppStorage("meetingSidebarShown") private var sidebarShown = true
 
     private var displayed: MeetingSession? { selected == nil ? appState.meeting : viewing }
 
@@ -155,15 +157,28 @@ struct MeetingView: View {
 
     var body: some View {
         HStack(spacing: 0) {
-            MeetingSidebar(current: appState.meeting, history: pastMeetings, selected: $selected,
-                           canStart: appState.meeting.map { !$0.isActive && $0.state != .finishing } ?? true,
-                           start: start)
-                .frame(width: 236)
-            Rectangle().fill(Ink.hairline).frame(width: 1).ignoresSafeArea()
+            if sidebarShown {
+                MeetingSidebar(current: appState.meeting, history: pastMeetings, selected: $selected,
+                               canStart: appState.meeting.map { !$0.isActive && $0.state != .finishing } ?? true,
+                               start: start)
+                    .frame(width: 236)
+                    .transition(.move(edge: .leading))
+                Rectangle().fill(Ink.hairline).frame(width: 1).ignoresSafeArea()
+            }
             content
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .background(Ink.background.ignoresSafeArea())
+        .overlay(alignment: .topLeading) {
+            // In the title bar, right of the window buttons.
+            IconButton(symbol: "sidebar.left", help: sidebarShown ? "Listeyi gizle (⌃⌘S)" : "Listeyi göster (⌃⌘S)") {
+                withAnimation(.easeOut(duration: 0.2)) { sidebarShown.toggle() }
+            }
+            .keyboardShortcut("s", modifiers: [.control, .command])
+            .padding(.leading, 76)
+            .padding(.top, 3)
+            .ignoresSafeArea()
+        }
         .frame(minWidth: 860, minHeight: 480)
         .onAppear { history = MeetingHistory.list() }
         .onChange(of: appState.meeting.map(ObjectIdentifier.init)) { _, _ in selected = nil }
@@ -322,6 +337,7 @@ private struct SidebarRow<Subtitle: View>: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .focusEffectDisabled()
         .onHover { hovering = $0 }
     }
 }
@@ -428,6 +444,7 @@ private struct MeetingHeader: View {
                     }
                 }
                 .buttonStyle(.plain)
+                .focusEffectDisabled()
                 .help("Konuşmacılar")
                 .popover(isPresented: $showSpeakers, arrowEdge: .bottom) {
                     MeetingSpeakersList(meeting: meeting, speaking: speaking)
