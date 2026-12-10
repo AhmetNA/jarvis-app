@@ -15,9 +15,28 @@ final class MeetingWindowController: NSObject, NSWindowDelegate {
             return
         }
         let view = MeetingView().environment(AppState.shared)
-        let window = NSWindow(contentViewController: NSHostingController(rootView: view))
+        // See-through window: SwiftUI sits on a behind-window blur.
+        let effect = NSVisualEffectView()
+        effect.material = .sidebar
+        effect.blendingMode = .behindWindow
+        effect.state = .active
+        let hosting = NSHostingView(rootView: view)
+        hosting.translatesAutoresizingMaskIntoConstraints = false
+        effect.addSubview(hosting)
+        NSLayoutConstraint.activate([
+            hosting.leadingAnchor.constraint(equalTo: effect.leadingAnchor),
+            hosting.trailingAnchor.constraint(equalTo: effect.trailingAnchor),
+            hosting.topAnchor.constraint(equalTo: effect.topAnchor),
+            hosting.bottomAnchor.constraint(equalTo: effect.bottomAnchor),
+        ])
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 620),
+                              styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
+                              backing: .buffered, defer: false)
+        window.contentView = effect
         window.title = "Toplantı"
-        window.styleMask = [.titled, .closable, .miniaturizable, .resizable]
+        window.titlebarAppearsTransparent = true
+        window.isOpaque = false
+        window.backgroundColor = .clear
         window.isReleasedWhenClosed = false
         window.setContentSize(NSSize(width: 900, height: 620))
         window.minSize = NSSize(width: 680, height: 420)
@@ -218,7 +237,7 @@ struct MeetingView: View {
 
     private var emptyState: some View {
         VStack(alignment: .leading, spacing: 16) {
-            Text("Konuşmaları canlı yazıya döker, konuşanları ayırır ve bitince klasöre kaydeder. Toplantı sürerken Fn ile kayıt ve “Jarvis” kapalıdır.")
+            Text("Konuşmayı canlı yazar, konuşanları ayırır, bitince kaydeder. Toplantıda Fn ve “Jarvis” kapalı.")
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
             if let error = appState.meetingStartError {
@@ -251,7 +270,7 @@ struct MeetingView: View {
         VStack(alignment: .leading, spacing: 12) {
             let speaking = meeting.speakers.filter { speaker in meeting.lines.contains { $0.speakerID == speaker.id } }
             if speaking.isEmpty {
-                Text("Konuşma başlayınca burada görünür.")
+                Text("Konuşma başlayınca görünür.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -293,7 +312,7 @@ private struct MeetingNotesView: View {
                 }
                 .controlSize(.small)
                 .keyboardShortcut("n", modifiers: .command)
-                .help("Yeni not (⌘N)")
+                .help("⌘N")
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 12)
@@ -301,7 +320,7 @@ private struct MeetingNotesView: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 12) {
                         if meeting.notes.isEmpty {
-                            Text("Toplantı sırasında not al (⌘N). Her notun yanında yazdığın saatler ve o sırada konuşulanlar görünür. Konuşmadaki bir cümlenin üstüne gelip “Nota ekle”ye basarak onu alıntılayabilirsin.")
+                            Text("⌘N ile not al.")
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                                 .fixedSize(horizontal: false, vertical: true)
@@ -373,7 +392,7 @@ private struct MeetingNoteCard: View {
                         }
                     }
                 } label: {
-                    Text("Bu sırada konuşulanlar (\(heard.count))")
+                    Text("Konuşulanlar (\(heard.count))")
                         .font(.caption)
                 }
             }
@@ -445,6 +464,10 @@ private struct MeetingTranscriptView: View {
     @State private var stopPlayback: Task<Void, Never>?
     @State private var playing: UUID?
     @State private var todoError: String?
+    @State private var renaming: UUID?
+    @State private var renameText = ""
+    /// Lines already on screen when the view opened, or fully revealed since: shown at once.
+    @State private var revealed: Set<UUID> = []
     private let clock = MeetingMarkdown.formatter("HH:mm")
     private let fullClock = MeetingMarkdown.formatter("HH:mm:ss")
 
@@ -550,13 +573,14 @@ private struct MeetingTranscriptView: View {
                 }
             }
         }
+        .onAppear { revealed = Set(meeting.lines.map(\.id)) }
         .onDisappear { player?.stop() }
     }
 
     private var searchBar: some View {
         HStack(spacing: 6) {
             Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-            TextField("Konuşmada ara (⌘F)", text: $query)
+            TextField("Ara (⌘F)", text: $query)
                 .textFieldStyle(.plain)
                 .focused($searchFocused)
                 .onExitCommand { query = ""; searchFocused = false }
@@ -587,9 +611,27 @@ private struct MeetingTranscriptView: View {
         let speaker = meeting.speaker(turn.speakerID)
         return VStack(alignment: .leading, spacing: 3) {
             HStack(spacing: 8) {
-                Text(speaker?.displayName ?? "Konuşmacı \(turn.speakerID)")
-                    .font(.callout.weight(.semibold))
-                    .foregroundStyle(color(for: speaker))
+                Button {
+                    renameText = speaker?.name ?? ""
+                    renaming = turn.id
+                } label: {
+                    Text(speaker?.displayName ?? "Konuşmacı \(turn.speakerID)")
+                        .font(.callout.weight(.semibold))
+                        .foregroundStyle(color(for: speaker))
+                }
+                .buttonStyle(.plain)
+                .disabled(speaker?.isMe != false)
+                .help("İsim ver")
+                .popover(isPresented: Binding(get: { renaming == turn.id }, set: { if !$0 { renaming = nil } })) {
+                    TextField(speaker?.nickname ?? "İsim", text: $renameText)
+                        .textFieldStyle(.roundedBorder)
+                        .frame(width: 200)
+                        .padding(10)
+                        .onSubmit {
+                            meeting.rename(turn.speakerID, to: renameText)
+                            renaming = nil
+                        }
+                }
                 Text(clock.string(from: turn.start))
                     .font(.caption.monospacedDigit())
                     .foregroundStyle(.tertiary)
@@ -613,7 +655,9 @@ private struct MeetingTranscriptView: View {
                     }
                     .onExitCommand { editing = nil }
             } else {
-                Text(line.text)
+                RevealText(text: line.text, animate: meeting.isActive && !revealed.contains(line.id)) {
+                    revealed.insert(line.id)
+                }
                     .font(.body)
                     .lineSpacing(3)
                     .textSelection(.enabled)
@@ -703,7 +747,7 @@ private struct MeetingTranscriptView: View {
             let todos = meeting.todos
             if !todos.isEmpty {
                 Divider().padding(.vertical, 4)
-                Text("Yapılacakları Hatırlatıcılar'a ekle").font(.subheadline.weight(.semibold))
+                Text("Yapılacaklar").font(.subheadline.weight(.semibold))
                 ForEach(todos, id: \.self) { todo in
                     HStack(alignment: .firstTextBaseline) {
                         Text(todo).fixedSize(horizontal: false, vertical: true)
@@ -716,7 +760,7 @@ private struct MeetingTranscriptView: View {
                             Button("Ekle") {
                                 Task {
                                     todoError = await meeting.addTodoToReminders(todo)
-                                        ? nil : "Hatırlatıcılar'a eklenemedi. Hatırlatıcılar izni açık mı?"
+                                        ? nil : "Eklenemedi: Hatırlatıcılar izni yok."
                                 }
                             }
                             .controlSize(.small)
@@ -731,6 +775,45 @@ private struct MeetingTranscriptView: View {
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 10))
+    }
+}
+
+/// A new transcript line appearing word by word instead of all at once. Hidden words keep
+/// their space, so the paragraph doesn't reflow while it fills in.
+private struct RevealText: View {
+    let text: String
+    let animate: Bool
+    let onDone: () -> Void
+    @State private var shown: Int?
+
+    init(text: String, animate: Bool, onDone: @escaping () -> Void) {
+        self.text = text
+        self.animate = animate
+        self.onDone = onDone
+        // Start hidden so a new line doesn't flash in full before revealing.
+        _shown = State(initialValue: animate ? 0 : nil)
+    }
+
+    private var words: [Substring] { text.split(separator: " ", omittingEmptySubsequences: true) }
+
+    var body: some View {
+        let count = shown ?? words.count
+        let visible = words.prefix(count).joined(separator: " ")
+        let rest = words.dropFirst(count).joined(separator: " ")
+        (Text(visible) + Text(rest.isEmpty ? "" : (visible.isEmpty ? "" : " ") + rest).foregroundStyle(.clear))
+            .task(id: text) {
+                guard animate else { shown = nil; return }
+                let total = words.count
+                // About 15 words a second, but never longer than 2 s per line.
+                let step = min(0.07, 2.0 / Double(max(total, 1)))
+                for index in 0...total {
+                    withAnimation(.easeOut(duration: 0.12)) { shown = index }
+                    try? await Task.sleep(for: .seconds(step))
+                    if Task.isCancelled { return }
+                }
+                shown = nil
+                onDone()
+            }
     }
 }
 

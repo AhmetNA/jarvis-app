@@ -10,6 +10,10 @@ struct MenuBarContentView: View {
 
             Divider()
 
+            if !appState.accessibilityGranted {
+                accessibilityRow
+            }
+
             wakeWordRow
 
             systemAudioRow
@@ -90,6 +94,29 @@ struct MenuBarContentView: View {
                 .labelsHidden()
                 .accessibilityLabel("“Jarvis” sözcüğünü dinle")
                 .help(loc(appState.wakeWordStatus))
+        }
+        .padding(10)
+        .liquidGlass(in: RoundedRectangle(cornerRadius: 14, style: .continuous), interactive: true)
+    }
+
+    /// Without Accessibility the Fn key and the other global shortcuts do nothing.
+    private var accessibilityRow: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .foregroundStyle(.orange)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Fn çalışmıyor")
+                    .font(.subheadline.weight(.semibold))
+                Text("Erişilebilirlik izni gerekli")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            Spacer(minLength: 4)
+            Button("İzin ver") {
+                Task { await PermissionsManager().request(.accessibility) }
+                NSApp.keyWindow?.close()
+            }
+            .controlSize(.small)
         }
         .padding(10)
         .liquidGlass(in: RoundedRectangle(cornerRadius: 14, style: .continuous), interactive: true)

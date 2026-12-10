@@ -7,6 +7,9 @@ final class GlobalHotkey {
     static var lastFnPressUptime: CFTimeInterval = 0
     private var eventTap: CFMachPort?
     private var runLoopSource: CFRunLoopSource?
+    /// Retries the tap until Accessibility is given, so Fn works without restarting the app.
+    private var tapRetryTimer: Timer?
+    var onTapInstalled: (() -> Void)?
 
     /// What's currently driving the recording, if anything.
     /// - `idle`: nothing pressed.
@@ -485,9 +488,16 @@ final class GlobalHotkey {
             callback: callback,
             userInfo: userInfo
         ) else {
-            owLog("[GlobalHotkey] Failed to create CGEventTap — global shortcuts disabled")
+            if tapRetryTimer == nil {
+                owLog("[GlobalHotkey] Failed to create CGEventTap — global shortcuts disabled; retrying until Accessibility is given")
+                tapRetryTimer = Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { [weak self] _ in
+                    self?.installSpaceEventTap()
+                }
+            }
             return
         }
+        tapRetryTimer?.invalidate()
+        tapRetryTimer = nil
 
         let source = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, tap, 0)
         CFRunLoopAddSource(CFRunLoopGetCurrent(), source, .commonModes)
@@ -496,6 +506,7 @@ final class GlobalHotkey {
         eventTap = tap
         runLoopSource = source
         owLog("[GlobalHotkey] CGEventTap installed (hands-free: 🌐Space/⌘⌥⌃D; voice: Vocal Shortcuts; swap: ⌥Z; review: ⌥⇧C)")
+        onTapInstalled?()
     }
 
     private func removeSpaceEventTap() {

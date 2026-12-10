@@ -181,6 +181,9 @@ extension AppState {
                 }
             }
         }
+        hotkey?.onTapInstalled = { [weak self] in
+            DispatchQueue.main.async { self?.accessibilityGranted = true }
+        }
         hotkey?.register()
         owLog("[Jarvis] Hotkey registered (Fn/Globe)")
     }
