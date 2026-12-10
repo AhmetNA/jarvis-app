@@ -1,17 +1,74 @@
 import Foundation
 
-struct MeetingLine: Identifiable, Equatable, Sendable {
+struct MeetingLine: Identifiable, Equatable, Sendable, Codable {
     let id: UUID
     let start: Date
     let end: Date
     let source: MeetingSource
     var speakerID: Int
-    let text: String
+    var text: String
+}
+
+/// Everything needed to open a meeting again; saved as `meeting.json` beside the Markdown.
+struct MeetingRecord: Codable {
+    struct Speaker: Codable {
+        let id: Int
+        var name: String?
+        var nickname: String
+        let isMe: Bool
+        let source: MeetingSource
+    }
+
+    var title: String
+    var startedAt: Date
+    var endedAt: Date?
+    var audioStartedAt: Date?
+    var pauses: [DateInterval]
+    var lines: [MeetingLine]
+    var speakers: [Speaker]
+    var notes: [MeetingNote]
+    var summary: String?
+    var addedTodos: [String]
+
+    static let fileName = "meeting.json"
+}
+
+/// Earlier meetings in the meeting folder, newest first.
+enum MeetingHistory {
+    struct Entry: Identifiable {
+        let folder: URL
+        let title: String
+        let startedAt: Date
+        /// Older meetings only have the Markdown file.
+        let hasRecord: Bool
+        var id: URL { folder }
+    }
+
+    static func list() -> [Entry] {
+        let fm = FileManager.default
+        guard let folders = try? fm.contentsOfDirectory(at: MeetingSettings.folder, includingPropertiesForKeys: [.creationDateKey],
+                                                        options: .skipsHiddenFiles) else { return [] }
+        return folders.compactMap { folder -> Entry? in
+            guard folder.lastPathComponent.hasPrefix("Toplantı ") else { return nil }
+            if let record = load(folder) {
+                return Entry(folder: folder, title: record.title, startedAt: record.startedAt, hasRecord: true)
+            }
+            guard fm.fileExists(atPath: folder.appendingPathComponent("Toplantı.md").path) else { return nil }
+            let created = (try? folder.resourceValues(forKeys: [.creationDateKey]).creationDate) ?? .distantPast
+            return Entry(folder: folder, title: folder.lastPathComponent, startedAt: created, hasRecord: false)
+        }
+        .sorted { $0.startedAt > $1.startedAt }
+    }
+
+    static func load(_ folder: URL) -> MeetingRecord? {
+        guard let data = try? Data(contentsOf: folder.appendingPathComponent(MeetingRecord.fileName)) else { return nil }
+        return try? JSONDecoder().decode(MeetingRecord.self, from: data)
+    }
 }
 
 /// A note taken during the meeting. Each stretch of typing is a span; a pause longer than
 /// `spanGap` starts a new one, so a note written in bits shows every time range.
-struct MeetingNote: Identifiable, Equatable, Sendable {
+struct MeetingNote: Identifiable, Equatable, Sendable, Codable {
     static let spanGap: TimeInterval = 30
     /// What was said just before typing started is usually what the note is about.
     static let lookback: TimeInterval = 30
@@ -52,12 +109,12 @@ enum MeetingMarkdown {
         lines: [MeetingLine],
         speakers: [MeetingSpeaker],
         summary: String?,
-        notes: [MeetingNote]
+        notes: [MeetingNote] = []
     ) -> String {
         let names = Dictionary(uniqueKeysWithValues: speakers.map { ($0.id, $0.displayName) })
         var out = "# \(title)\n\n"
         let clock = Self.formatter("HH:mm")
-        var meta = "- Başlangıç: \(clock.string(from: startedAt))"
+        var meta = "- Tarih: \(Self.formatter("d MMMM yyyy").string(from: startedAt)) · Başlangıç: \(clock.string(from: startedAt))"
         if let endedAt {
             meta += " · Bitiş: \(clock.string(from: endedAt)) · Süre: \(duration(endedAt.timeIntervalSince(startedAt)))"
         } else {

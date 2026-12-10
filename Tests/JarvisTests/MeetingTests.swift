@@ -125,6 +125,47 @@ final class MeetingTests: XCTestCase {
         XCTAssertTrue(markdown.contains("] Konuşmacı 2:** Tamam."))
     }
 
+    func testNotesListSpansAndHeardLines() {
+        let start = Date(timeIntervalSince1970: 1_800_000_000)
+        let speakers = [MeetingSpeaker(id: 1, name: "Ali", isMe: false, source: .mic)]
+        let lines = [
+            MeetingLine(id: UUID(), start: start, end: start + 3, source: .mic, speakerID: 1, text: "Bütçe konuşulsun."),
+            MeetingLine(id: UUID(), start: start + 600, end: start + 603, source: .mic, speakerID: 1, text: "Başka konu."),
+        ]
+        let note = MeetingNote(id: UUID(), text: "Bütçe önemli", spans: [
+            DateInterval(start: start + 10, end: start + 130), DateInterval(start: start + 1200, end: start + 1200),
+        ])
+        XCTAssertEqual(note.lines(in: lines).map(\.text), ["Bütçe konuşulsun."])
+        let clock = MeetingMarkdown.formatter("HH:mm")
+        XCTAssertTrue(note.when(fallback: start).contains("\(clock.string(from: start + 10))–\(clock.string(from: start + 130)), \(clock.string(from: start + 1200))"))
+        let markdown = MeetingMarkdown.render(title: "T", startedAt: start, endedAt: nil, lines: lines,
+                                              speakers: speakers, summary: nil, notes: [note])
+        XCTAssertTrue(markdown.contains("## Notlar"))
+        XCTAssertTrue(markdown.contains("Bütçe önemli\n\nBu sırada konuşulanlar:"))
+        XCTAssertTrue(markdown.contains("Ali: Bütçe konuşulsun.\n"))
+    }
+
+    func testTodosFromSummary() {
+        let summary = "**Özet**\n- Bir şey\n\n**Kararlar**\n- Yok\n\n**Yapılacaklar**\n- Ali raporu yazacak\n- Sunum hazırlanacak\n"
+        XCTAssertEqual(MeetingSummarizer.todos(in: summary), ["Ali raporu yazacak", "Sunum hazırlanacak"])
+        XCTAssertEqual(MeetingSummarizer.todos(in: "**Yapılacaklar**\n- Yok"), [])
+    }
+
+    func testRecordRoundTrip() throws {
+        let start = Date(timeIntervalSince1970: 1_800_000_000.25)
+        let record = MeetingRecord(
+            title: "T", startedAt: start, endedAt: start + 60, audioStartedAt: start + 1,
+            pauses: [DateInterval(start: start + 10, end: start + 20)],
+            lines: [MeetingLine(id: UUID(), start: start + 30, end: start + 32, source: .mic, speakerID: 1, text: "Selam")],
+            speakers: [.init(id: 1, name: nil, nickname: "Kartal", isMe: false, source: .mic)],
+            notes: [], summary: nil, addedTodos: ["x"]
+        )
+        let decoded = try JSONDecoder().decode(MeetingRecord.self, from: JSONEncoder().encode(record))
+        XCTAssertEqual(decoded.lines, record.lines)
+        XCTAssertEqual(decoded.startedAt, start)
+        XCTAssertEqual(decoded.speakers.first?.nickname, "Kartal")
+    }
+
     func testEchoMatch() {
         XCTAssertTrue(MeetingEchoMatch.isEcho("Yarın saat üçte toplanalım mı?", "yarın saat üçte toplanalım"))
         XCTAssertFalse(MeetingEchoMatch.isEcho("Yarın saat üçte toplanalım mı?", "Bence cuma daha iyi olur"))

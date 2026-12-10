@@ -648,6 +648,25 @@ final class ReminderManager {
 
     // MARK: - EventKit (Apple Reminders App)
 
+    /// A to-do from a meeting summary: no date, no alarm.
+    func addUndatedAppleReminder(_ title: String) async -> Bool {
+        guard (try? await eventStore.requestFullAccessToReminders()) == true,
+              let calendar = eventStore.defaultCalendarForNewReminders() else {
+            owLog("[Reminders] No access or default list for a meeting to-do")
+            return false
+        }
+        let reminder = EKReminder(eventStore: eventStore)
+        reminder.title = title
+        reminder.calendar = calendar
+        do {
+            try eventStore.save(reminder, commit: true)
+            return true
+        } catch {
+            owLog("[Reminders] Meeting to-do save failed: \(error)")
+            return false
+        }
+    }
+
     private func createAppleReminder(reminder: Reminder) async -> String? {
         // Reuse the single shared eventStore instance rather than creating a fresh
         // EKEventStore() per call — a new store has to re-establish its authorization state

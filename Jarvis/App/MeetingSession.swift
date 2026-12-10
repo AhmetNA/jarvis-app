@@ -60,7 +60,7 @@ final class MeetingSession {
     }
 
     private(set) var state: State = .starting
-    let startedAt = Date()
+    let startedAt: Date
     private(set) var endedAt: Date?
     private(set) var lines: [MeetingLine] = []
     private(set) var speakers: [MeetingSpeaker] = []
@@ -70,6 +70,14 @@ final class MeetingSession {
     private(set) var systemAudioProblem: String?
     private(set) var summary: String?
     private(set) var notes: [MeetingNote] = []
+    /// The note "Nota ekle" writes into: the one last added or edited.
+    private(set) var lastNoteID: UUID?
+    /// Summary to-dos already sent to Reminders.
+    private(set) var addedTodos: Set<String> = []
+    /// First audio and paused stretches, to find a line's place in the audio file.
+    private(set) var audioStartedAt: Date?
+    private(set) var pauses: [DateInterval] = []
+    @ObservationIgnored private var pauseBegan: Date?
     let folderURL: URL
     let transcriptURL: URL
     let audioURL: URL?
@@ -78,8 +86,8 @@ final class MeetingSession {
     var title: String
 
     private var registry: MeetingSpeakerRegistry
-    private let transcriber: WhisperTranscriptionService
-    private let speakerModel: TargetSpeakerModelProvider
+    private let transcriber: WhisperTranscriptionService?
+    private let speakerModel: TargetSpeakerModelProvider?
     private let language: String
     private let micDeviceID: AudioDeviceID
     @ObservationIgnored private var mic: MeetingMicCapture?
@@ -97,6 +105,7 @@ final class MeetingSession {
 
     init(transcriber: WhisperTranscriptionService, speakerModel: TargetSpeakerModelProvider, language: String,
          micDeviceID: AudioDeviceID, ownProfile: [[Float]]) throws {
+        startedAt = Date()
         self.transcriber = transcriber
         self.speakerModel = speakerModel
         self.language = language
@@ -117,6 +126,37 @@ final class MeetingSession {
         folderURL = folder
         transcriptURL = folder.appendingPathComponent("Toplantı.md")
         audioURL = MeetingSettings.saveAudio ? folder.appendingPathComponent("Ses.m4a") : nil
+    }
+
+    /// A finished meeting opened from its folder: notes, names and lines can still be edited.
+    init(record: MeetingRecord, folder: URL) {
+        startedAt = record.startedAt
+        endedAt = record.endedAt
+        title = record.title
+        lines = record.lines
+        notes = record.notes
+        summary = record.summary
+        addedTodos = Set(record.addedTodos)
+        audioStartedAt = record.audioStartedAt
+        pauses = record.pauses
+        let restored = record.speakers.map { saved in
+            var speaker = MeetingSpeaker(id: saved.id, name: saved.name, isMe: saved.isMe, source: saved.source)
+            speaker.nickname = saved.nickname
+            return speaker
+        }
+        registry = MeetingSpeakerRegistry(restoring: restored)
+        speakers = restored
+        folderURL = folder
+        transcriptURL = folder.appendingPathComponent("Toplantı.md")
+        let audio = folder.appendingPathComponent("Ses.m4a")
+        audioURL = FileManager.default.fileExists(atPath: audio.path) ? audio : nil
+        capturesSystem = false
+        summaryMode = .off
+        transcriber = nil
+        speakerModel = nil
+        language = ""
+        micDeviceID = 0
+        state = .finished
     }
 
     // MARK: - Lifecycle
@@ -140,6 +180,7 @@ final class MeetingSession {
         let mic = try MeetingMicCapture(deviceID: micDeviceID) { micPipeline.ingest($0) }
         try mic.start()
         self.mic = mic
+        audioStartedAt = Date()
 
         if capturesSystem {
             let systemPipeline = MeetingSourcePipeline(source: .system, onSegment: onSegment, onAudio: onAudio)
@@ -156,6 +197,7 @@ final class MeetingSession {
             }
         }
         state = .running
+        if let event = CalendarController.currentEventTitle() { title = event }
         save()
         owLog("[Meeting] Started: system audio=\(capturesSystem) audio file=\(audioURL != nil) summary=\(summaryMode.rawValue) folder=\(folderURL.path)")
     }
@@ -193,6 +235,7 @@ final class MeetingSession {
     func pause() {
         guard state == .running else { return }
         state = .paused
+        pauseBegan = Date()
         micPipeline?.setPaused(true)
         systemPipeline?.setPaused(true)
         audio?.flush()
@@ -203,12 +246,19 @@ final class MeetingSession {
         guard state == .paused else { return }
         micPipeline?.setPaused(false)
         systemPipeline?.setPaused(false)
+        closePause()
         state = .running
+    }
+
+    private func closePause() {
+        if let began = pauseBegan { pauses.append(DateInterval(start: began, end: Date())) }
+        pauseBegan = nil
     }
 
     /// Stops listening, writes what is still queued, saves, then adds the summary if chosen.
     func stop() async {
         guard isActive else { return }
+        closePause()
         state = .finishing
         status = "Son konuşmalar yazılıyor…"
         mic?.stop()
@@ -235,7 +285,7 @@ final class MeetingSession {
             status = "Özet yazılıyor…"
             do {
                 let text = MeetingMarkdown.plainText(lines: lines, speakers: speakers)
-                summary = try await MeetingSummarizer.summarize(transcript: text, mode: summaryMode)
+                summary = try await MeetingSummarizer.summarize(transcript: text, notes: notes.map(\.text), mode: summaryMode)
                 status = nil
                 save()
             } catch {
@@ -281,8 +331,24 @@ final class MeetingSession {
 
     // MARK: - Notes
 
-    func addNote() {
-        notes.append(MeetingNote(id: UUID(), text: "", spans: []))
+    @discardableResult
+    func addNote() -> UUID {
+        let note = MeetingNote(id: UUID(), text: "", spans: [])
+        notes.append(note)
+        lastNoteID = note.id
+        return note.id
+    }
+
+    /// Appends a transcript line as a quote to the last note (or a new one); returns that note.
+    @discardableResult
+    func quoteIntoNote(_ lineID: UUID) -> UUID? {
+        guard let line = lines.first(where: { $0.id == lineID }) else { return nil }
+        let target = lastNoteID.flatMap { id in notes.contains { $0.id == id } ? id : nil } ?? addNote()
+        let who = speaker(line.speakerID)?.displayName ?? "Konuşmacı \(line.speakerID)"
+        let quote = "«\(line.text)» (\(who), \(MeetingMarkdown.formatter("HH:mm").string(from: line.start)))"
+        let old = notes.first { $0.id == target }?.text ?? ""
+        editNote(target, text: old.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? quote + "\n" : old + (old.hasSuffix("\n") ? "" : "\n") + quote + "\n")
+        return target
     }
 
     func deleteNote(_ id: UUID) {
@@ -294,6 +360,7 @@ final class MeetingSession {
     func editNote(_ id: UUID, text: String) {
         guard let index = notes.firstIndex(where: { $0.id == id }), notes[index].text != text else { return }
         notes[index].text = text
+        lastNoteID = id
         let now = Date()
         if let last = notes[index].spans.last, now.timeIntervalSince(last.end) <= MeetingNote.spanGap {
             notes[index].spans[notes[index].spans.count - 1] = DateInterval(start: last.start, end: now)
@@ -303,10 +370,37 @@ final class MeetingSession {
         save()
     }
 
+    // MARK: - Lines, audio, to-dos
+
+    func editLine(_ id: UUID, text: String) {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, let index = lines.firstIndex(where: { $0.id == id }), lines[index].text != trimmed else { return }
+        lines[index].text = trimmed
+        save()
+    }
+
+    /// Where a line starts in Ses.m4a: paused time isn't in the file.
+    func audioOffset(of line: MeetingLine) -> TimeInterval? {
+        guard let audioStartedAt else { return nil }
+        let paused = pauses.filter { $0.end <= line.start }.reduce(0) { $0 + $1.duration }
+        return max(0, line.start.timeIntervalSince(audioStartedAt) - paused - 0.3)
+    }
+
+    var todos: [String] { summary.map(MeetingSummarizer.todos(in:)) ?? [] }
+
+    func addTodoToReminders(_ todo: String) async -> Bool {
+        guard !addedTodos.contains(todo) else { return true }
+        guard await ReminderManager.shared.addUndatedAppleReminder(todo) else { return false }
+        addedTodos.insert(todo)
+        save()
+        return true
+    }
+
     // MARK: - Processing
 
     private func handle(_ item: MeetingWork) async {
         defer { pendingCount = max(0, pendingCount - 1) }
+        guard let transcriber, let speakerModel else { return }
         let samples = item.segment.samples
         var embedding: [Float]?
         if item.segment.seconds >= MeetingSpeakerRegistry.minimumEmbeddingSeconds {
@@ -372,8 +466,15 @@ final class MeetingSession {
     func save() {
         let markdown = MeetingMarkdown.render(title: title, startedAt: startedAt, endedAt: endedAt,
                                               lines: lines, speakers: speakers, summary: summary, notes: notes)
+        let record = MeetingRecord(
+            title: title, startedAt: startedAt, endedAt: endedAt, audioStartedAt: audioStartedAt, pauses: pauses,
+            lines: lines,
+            speakers: speakers.map { .init(id: $0.id, name: $0.name, nickname: $0.nickname, isMe: $0.isMe, source: $0.source) },
+            notes: notes, summary: summary, addedTodos: addedTodos.sorted()
+        )
         do {
             try markdown.write(to: transcriptURL, atomically: true, encoding: .utf8)
+            try JSONEncoder().encode(record).write(to: folderURL.appendingPathComponent(MeetingRecord.fileName), options: .atomic)
         } catch {
             owLog("[Meeting] Save failed: \(error)")
             status = "Kaydedilemedi: \(error.localizedDescription)"

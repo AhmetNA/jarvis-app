@@ -20,17 +20,24 @@ enum MeetingSummarizer {
 
     **Yapılacaklar**
     - (kim, ne yapacak; kişi belli değilse yalnızca iş; yoksa "Yok")
+
+    Mesajın sonunda "Kullanıcının notları" varsa, kullanıcı o konuları önemli bulmuştur: özette onları öne al ve biraz daha ayrıntılı yaz.
     """
 
-    static func summarize(transcript: String, mode: MeetingSummaryMode) async throws -> String? {
+    /// Notes are kept short so a small local context still fits the transcript.
+    static let notesCharacters = 2_000
+
+    static func summarize(transcript: String, notes: [String] = [], mode: MeetingSummaryMode) async throws -> String? {
         let text = transcript.trimmingCharacters(in: .whitespacesAndNewlines)
         guard mode != .off, !text.isEmpty else { return nil }
+        let written = notes.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+        let notesBlock = written.isEmpty ? "" : "\n\nKullanıcının notları:\n" + String(written.map { "- " + $0 }.joined(separator: "\n").prefix(notesCharacters))
         let chunkSize = mode == .cloud ? cloudChunkCharacters : localChunkCharacters
         let chunks = split(text, size: chunkSize)
         if chunks.count == 1 {
-            return try await ask(mode: mode, system: instructions, user: text)
+            return try await ask(mode: mode, system: instructions, user: text + notesBlock)
         }
-        var notes: [String] = []
+        var parts: [String] = []
         for (index, chunk) in chunks.enumerated() {
             try Task.checkCancellation()
             let part = try await ask(
@@ -38,13 +45,31 @@ enum MeetingSummarizer {
                 system: "Bir toplantı dökümünün \(index + 1). bölümünü (toplam \(chunks.count)) kısa maddelerle not et: konuşulanlar, kararlar, kim ne yapacak. Türkçe yaz, uydurma.",
                 user: chunk
             )
-            notes.append("Bölüm \(index + 1):\n\(part)")
+            parts.append("Bölüm \(index + 1):\n\(part)")
         }
         return try await ask(
             mode: mode,
             system: instructions + "\nDöküm yerine bölüm bölüm alınmış notlar verilecek; hepsini tek özette birleştir.",
-            user: notes.joined(separator: "\n\n")
+            user: parts.joined(separator: "\n\n") + notesBlock
         )
+    }
+
+    /// Bullets under **Yapılacaklar**, without "Yok".
+    static func todos(in summary: String) -> [String] {
+        var inside = false
+        var items: [String] = []
+        for raw in summary.split(separator: "\n") {
+            let line = raw.trimmingCharacters(in: .whitespaces)
+            if line.hasPrefix("**") || line.hasPrefix("#") {
+                inside = line.lowercased(with: Locale(identifier: "tr_TR")).contains("yapılacak")
+                continue
+            }
+            guard inside, line.hasPrefix("- ") || line.hasPrefix("* ") else { continue }
+            let item = String(line.dropFirst(2)).trimmingCharacters(in: .whitespaces)
+            if item.isEmpty || item.lowercased(with: Locale(identifier: "tr_TR")).hasPrefix("yok") { continue }
+            items.append(item)
+        }
+        return items
     }
 
     /// Splits at line ends so no line is cut in half.

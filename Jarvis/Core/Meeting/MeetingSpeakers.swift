@@ -59,6 +59,14 @@ struct MeetingSpeakerRegistry {
         self.library = library
     }
 
+    /// A saved meeting's speakers, for renaming and merging after it ended.
+    init(restoring saved: [MeetingSpeaker]) {
+        ownProfile = []
+        library = []
+        speakers = saved
+        nextID = (saved.map(\.id).max() ?? 0) + 1
+    }
+
     func speaker(_ id: Int) -> MeetingSpeaker? { speakers.first { $0.id == id } }
 
     /// The speaker for one segment. `embedding` is nil for segments too short to embed.

@@ -5,6 +5,17 @@ import Foundation
 enum CalendarController {
     private static let store = EKEventStore()
 
+    /// The timed event running now (or starting within 10 minutes), only if access was already given.
+    static func currentEventTitle(now: Date = Date()) -> String? {
+        guard EKEventStore.authorizationStatus(for: .event) == .fullAccess else { return nil }
+        let predicate = store.predicateForEvents(withStart: now.addingTimeInterval(-6 * 3600),
+                                                 end: now.addingTimeInterval(600), calendars: nil)
+        return store.events(matching: predicate)
+            .filter { !$0.isAllDay && $0.endDate > now && $0.startDate <= now.addingTimeInterval(600) }
+            .min { abs($0.startDate.timeIntervalSince(now)) < abs($1.startDate.timeIntervalSince(now)) }?
+            .title.flatMap { $0.trimmingCharacters(in: .whitespaces).isEmpty ? nil : $0 }
+    }
+
     static func add(_ event: CalendarEventParser.Event, now: Date = Date()) async -> String {
         guard (try? await store.requestFullAccessToEvents()) == true else {
             owLog("[Calendar] Access not granted (status \(EKEventStore.authorizationStatus(for: .event).rawValue))")
