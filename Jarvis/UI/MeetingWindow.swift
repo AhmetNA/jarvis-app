@@ -846,6 +846,7 @@ private struct MeetingTranscriptView: View {
                 .frame(maxWidth: 760, alignment: .leading)
                 .frame(maxWidth: .infinity)
             }
+            .followsLiveScroll($followLive)
             .overlay(alignment: .bottom) {
                 VStack(spacing: 10) {
                     if !followLive, meeting.isActive, trimmedQuery.isEmpty {
@@ -1459,5 +1460,44 @@ struct MeetingVoicesView: View {
             }
         }
         .onAppear { voices = MeetingVoiceLibrary.shared.load() }
+    }
+}
+
+// MARK: - Live follow
+
+private extension View {
+    /// A user scroll stops following the live transcript; scrolling back to the bottom resumes it.
+    @ViewBuilder
+    func followsLiveScroll(_ follow: Binding<Bool>) -> some View {
+        if #available(macOS 15.0, *) {
+            modifier(LiveScrollFollow(follow: follow))
+        } else {
+            self
+        }
+    }
+}
+
+@available(macOS 15.0, *)
+private struct LiveScrollFollow: ViewModifier {
+    @Binding var follow: Bool
+    @State private var atBottom = true
+
+    func body(content: Content) -> some View {
+        content
+            .onScrollGeometryChange(for: Bool.self) { geo in
+                geo.contentOffset.y + geo.containerSize.height >= geo.contentSize.height - 40
+            } action: { _, isAtBottom in
+                atBottom = isAtBottom
+            }
+            .onScrollPhaseChange { old, new in
+                switch new {
+                case .tracking, .interacting:
+                    follow = false
+                case .idle where old == .interacting || old == .decelerating || old == .tracking:
+                    follow = atBottom
+                default:
+                    break
+                }
+            }
     }
 }
