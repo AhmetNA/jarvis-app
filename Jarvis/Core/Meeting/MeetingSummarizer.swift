@@ -55,13 +55,41 @@ enum MeetingSummarizer {
     }
 
     /// Bullets under **Yapılacaklar**, without "Yok".
-    static func todos(in summary: String) -> [String] {
+    static func todos(in summary: String) -> [String] { items(in: summary, heading: "yapılacak") }
+
+    /// Bullets under **Kararlar**, without "Yok".
+    static func decisions(in summary: String) -> [String] { items(in: summary, heading: "karar") }
+
+    /// The whole summary to share: title, date, then the text without Markdown stars.
+    static func shareText(title: String, startedAt: Date, summary: String) -> String {
+        heading(title, startedAt) + "\n\n" + summary.replacingOccurrences(of: "**", with: "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// Only the decisions and who does what; nil when the summary has neither.
+    static func tasksText(title: String, startedAt: Date, summary: String) -> String? {
+        let decisions = decisions(in: summary)
+        let todos = todos(in: summary)
+        guard !decisions.isEmpty || !todos.isEmpty else { return nil }
+        var text = heading(title, startedAt)
+        func list(_ items: [String]) -> String { items.map { "- " + $0.replacingOccurrences(of: "**", with: "") }.joined(separator: "\n") }
+        if !decisions.isEmpty { text += "\n\nKararlar\n" + list(decisions) }
+        if !todos.isEmpty { text += "\n\nKim ne yapacak\n" + list(todos) }
+        return text
+    }
+
+    private static func heading(_ title: String, _ startedAt: Date) -> String {
+        let date = MeetingMarkdown.formatter("d MMMM yyyy, HH:mm").string(from: startedAt)
+        return title.contains(date) ? title : "\(title)\n\(date)"
+    }
+
+    private static func items(in summary: String, heading: String) -> [String] {
         var inside = false
         var items: [String] = []
         for raw in summary.split(separator: "\n") {
             let line = raw.trimmingCharacters(in: .whitespaces)
             if line.hasPrefix("**") || line.hasPrefix("#") {
-                inside = line.lowercased(with: Locale(identifier: "tr_TR")).contains("yapılacak")
+                inside = line.lowercased(with: Locale(identifier: "tr_TR")).contains(heading)
                 continue
             }
             guard inside, line.hasPrefix("- ") || line.hasPrefix("* ") else { continue }

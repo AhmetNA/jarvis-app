@@ -320,6 +320,51 @@ final class MeetingTests: XCTestCase {
         XCTAssertEqual(MeetingSummarizer.todos(in: "**Yapılacaklar**\n- Yok"), [])
     }
 
+    func testShareTexts() {
+        let start = Date(timeIntervalSince1970: 1_800_000_000)
+        let summary = "**Özet**\n- Bütçe konuşuldu\n\n**Kararlar**\n- Lansman ertelendi\n\n**Yapılacaklar**\n- Ali: raporu **cuma** yazacak\n"
+        let tasks = MeetingSummarizer.tasksText(title: "Haftalık", startedAt: start, summary: summary)
+        XCTAssertEqual(MeetingSummarizer.decisions(in: summary), ["Lansman ertelendi"])
+        XCTAssertTrue(tasks?.hasPrefix("Haftalık\n") == true)
+        XCTAssertTrue(tasks?.contains("Kararlar\n- Lansman ertelendi\n\nKim ne yapacak\n- Ali: raporu cuma yazacak") == true)
+        XCTAssertFalse(tasks?.contains("Bütçe") == true)
+        XCTAssertNil(MeetingSummarizer.tasksText(title: "T", startedAt: start, summary: "**Özet**\n- x\n**Kararlar**\n- Yok\n**Yapılacaklar**\n- Yok"))
+        let shared = MeetingSummarizer.shareText(title: "Haftalık", startedAt: start, summary: summary)
+        XCTAssertTrue(shared.contains("Özet\n- Bütçe konuşuldu"))
+        XCTAssertFalse(shared.contains("**"))
+    }
+
+    func testHistorySearchText() {
+        let start = Date(timeIntervalSince1970: 1_800_000_000)
+        let record = MeetingRecord(
+            title: "T", startedAt: start, endedAt: nil, audioStartedAt: nil, pauses: [],
+            lines: [MeetingLine(id: UUID(), start: start, end: start + 2, source: .mic, speakerID: 1, text: "Bütçe artsın")],
+            speakers: [.init(id: 1, name: "Ali", nickname: "Kartal", isMe: false, source: .mic)],
+            notes: [], summary: "**Özet**\n- Bütçe", addedTodos: []
+        )
+        let text = MeetingHistory.searchText(record)
+        XCTAssertTrue(text.contains("Ali: Bütçe artsın"))
+        XCTAssertTrue(text.contains("Özet\n- Bütçe"))
+    }
+
+    func testMixerAlignsLateSystemAudio() {
+        var mixer = MeetingAudioMixer(mixesSystem: true)
+        XCTAssertEqual(mixer.add([0.1, 0.1, 0.1, 0.1], from: .mic), [])
+        mixer.alignSystem()
+        // Mac sound turned on now: its first sample meets the mic's next one.
+        XCTAssertEqual(mixer.add([0.5], from: .system).count, 4)
+        XCTAssertEqual(mixer.add([0.2], from: .mic), [Float(0.2) + 0.5])
+    }
+
+    func testSystemAudioModes() {
+        XCTAssertNil(MeetingSystemAudio.all.bundleIDs)
+        XCTAssertEqual(MeetingSystemAudio.off.bundleIDs, [])
+        XCTAssertTrue(MeetingSystemAudio.callApps.bundleIDs?.contains("us.zoom.xos") == true)
+        XCTAssertFalse(MeetingSystemAudio.callApps.bundleIDs?.contains("com.apple.Safari") == true)
+        XCTAssertTrue(MeetingSystemAudio.callAppsAndBrowsers.bundleIDs?.contains("com.google.Chrome") == true)
+        XCTAssertFalse(MeetingSystemAudio.callAppsAndBrowsers.bundleIDs?.contains("com.spotify.client") == true)
+    }
+
     func testRecordRoundTrip() throws {
         let start = Date(timeIntervalSince1970: 1_800_000_000.25)
         let record = MeetingRecord(

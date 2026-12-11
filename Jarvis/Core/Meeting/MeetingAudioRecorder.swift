@@ -26,6 +26,12 @@ struct MeetingAudioMixer {
         return take(min(mic.count, system.count))
     }
 
+    /// Mac sound (re)starting: silence up to now, so its first sample lands at this moment.
+    mutating func alignSystem() {
+        guard mixesSystem, system.count < mic.count else { return }
+        system.append(contentsOf: [Float](repeating: 0, count: mic.count - system.count))
+    }
+
     /// Everything still held, the shorter side padded (stop or pause).
     mutating func flush() -> [Float] {
         let count = max(mic.count, mixesSystem ? system.count : 0)
@@ -65,6 +71,10 @@ final class MeetingAudioRecorder: @unchecked Sendable {
 
     func add(_ samples: [Float], from source: MeetingSource) {
         queue.async { [self] in write(mixer.add(samples, from: source)) }
+    }
+
+    func alignSystem() {
+        queue.async { [self] in mixer.alignSystem() }
     }
 
     /// Pause: what's held is written so the two sources start level again on resume.

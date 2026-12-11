@@ -13,11 +13,51 @@ enum MeetingSummaryMode: String, CaseIterable, Identifiable, Sendable {
     }
 }
 
+/// Which Mac sound a meeting listens to besides the mic. Call apps only keeps music and
+/// videos out of the transcript; browsers are needed for Google Meet and other web calls.
+enum MeetingSystemAudio: String, CaseIterable, Identifiable, Sendable {
+    case off, callApps, callAppsAndBrowsers, all
+
+    var id: Self { self }
+    var title: String {
+        switch self {
+        case .off: "Kapalı"
+        case .callApps: "Görüşme uygulamaları"
+        case .callAppsAndBrowsers: "Görüşme uygulamaları ve tarayıcılar"
+        case .all: "Tüm Mac sesi"
+        }
+    }
+
+    static let callAppBundleIDs: Set<String> = [
+        "us.zoom.xos", "com.microsoft.teams2", "com.microsoft.teams", "com.cisco.webexmeetingsapp",
+        "com.webex.meetingmanager", "Cisco-Systems.Spark", "com.tinyspeck.slackmacgap", "com.hnc.Discord",
+        "com.apple.FaceTime", "com.skype.skype", "net.whatsapp.WhatsApp", "desktop.WhatsApp",
+        "ru.keepcoder.Telegram", "org.telegram.desktop",
+    ]
+    static let browserBundleIDs: Set<String> = [
+        "com.apple.Safari", "com.apple.SafariTechnologyPreview", "com.google.Chrome", "com.google.Chrome.canary",
+        "company.thebrowser.Browser", "com.microsoft.edgemac", "org.mozilla.firefox", "com.brave.Browser",
+        "com.operasoftware.Opera", "com.vivaldi.Vivaldi", "app.zen-browser.zen",
+    ]
+
+    /// Apps whose sound is captured; nil captures everything.
+    var bundleIDs: Set<String>? {
+        switch self {
+        case .off: []
+        case .callApps: Self.callAppBundleIDs
+        case .callAppsAndBrowsers: Self.callAppBundleIDs.union(Self.browserBundleIDs)
+        case .all: nil
+        }
+    }
+}
+
 /// Meeting mode options, shared by Ayarlar › Toplantı and the meeting window.
 enum MeetingSettings {
     static let folderKey = "meetingOutputFolder"
     static let saveAudioKey = "meetingSaveAudio"
-    static let systemAudioKey = "meetingCaptureSystemAudio"
+    /// Older on/off switch, read once when the new choice was never made.
+    static let legacySystemAudioKey = "meetingCaptureSystemAudio"
+    static let systemAudioKey = "meetingSystemAudio"
     static let summaryKey = "meetingSummaryMode"
 
     static var defaultFolder: URL {
@@ -38,8 +78,11 @@ enum MeetingSettings {
         UserDefaults.standard.object(forKey: saveAudioKey) as? Bool ?? false
     }
 
-    static var captureSystemAudio: Bool {
-        UserDefaults.standard.object(forKey: systemAudioKey) as? Bool ?? true
+    static var systemAudio: MeetingSystemAudio {
+        if let raw = UserDefaults.standard.string(forKey: systemAudioKey), let mode = MeetingSystemAudio(rawValue: raw) {
+            return mode
+        }
+        return UserDefaults.standard.object(forKey: legacySystemAudioKey) as? Bool == false ? .off : .callAppsAndBrowsers
     }
 
     static var summaryMode: MeetingSummaryMode {

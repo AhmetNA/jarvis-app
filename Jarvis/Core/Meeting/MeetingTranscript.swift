@@ -44,6 +44,8 @@ enum MeetingHistory {
         var speakerCount = 0
         /// Older meetings only have the Markdown file.
         let hasRecord: Bool
+        /// Lines (with speaker names), notes and summary, one per line, for search.
+        var searchText = ""
         var id: URL { folder }
     }
 
@@ -56,13 +58,23 @@ enum MeetingHistory {
             if let record = load(folder) {
                 let speaking = record.speakers.filter { speaker in record.lines.contains { $0.speakerID == speaker.id } }
                 return Entry(folder: folder, title: record.title, startedAt: record.startedAt, endedAt: record.endedAt,
-                             speakerCount: speaking.count, hasRecord: true)
+                             speakerCount: speaking.count, hasRecord: true, searchText: searchText(record))
             }
-            guard fm.fileExists(atPath: folder.appendingPathComponent("Toplantı.md").path) else { return nil }
+            let markdown = folder.appendingPathComponent("Toplantı.md")
+            guard fm.fileExists(atPath: markdown.path) else { return nil }
             let created = (try? folder.resourceValues(forKeys: [.creationDateKey]).creationDate) ?? .distantPast
-            return Entry(folder: folder, title: folder.lastPathComponent, startedAt: created, hasRecord: false)
+            return Entry(folder: folder, title: folder.lastPathComponent, startedAt: created, hasRecord: false,
+                         searchText: (try? String(contentsOf: markdown, encoding: .utf8)) ?? "")
         }
         .sorted { $0.startedAt > $1.startedAt }
+    }
+
+    static func searchText(_ record: MeetingRecord) -> String {
+        let names = Dictionary(record.speakers.map { ($0.id, $0.name ?? $0.nickname) }, uniquingKeysWith: { first, _ in first })
+        var parts = record.lines.map { line in (names[line.speakerID].map { "\($0): " } ?? "") + line.text }
+        parts += record.notes.map(\.text)
+        if let summary = record.summary { parts.append(summary.replacingOccurrences(of: "**", with: "")) }
+        return parts.joined(separator: "\n")
     }
 
     static func load(_ folder: URL) -> MeetingRecord? {

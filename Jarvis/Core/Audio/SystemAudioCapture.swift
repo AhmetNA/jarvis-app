@@ -3,6 +3,7 @@ import ScreenCaptureKit
 import CoreMedia
 import AudioToolbox
 import CoreGraphics
+import AppKit
 
 /// Keeps everything heard between Başlat and Bitir as one recording. Silence never ends
 /// the recording: voice messages often have pauses, and splitting them made every part
@@ -109,18 +110,69 @@ final class SystemAudioCapture: NSObject, SCStreamOutput, SCStreamDelegate, @unc
     /// the session recorder. Pauses are kept at full length, so sample positions stay true to
     /// wall-clock time, and there is no 90-minute limit. Set before `start()`.
     var onSamples: (@Sendable ([Float]) -> Void)?
+    /// Only these apps are heard (meeting mode); nil hears the whole Mac. Apps opened later
+    /// are added while the capture runs.
+    private(set) var includedBundleIDs: Set<String>?
+    private var launchObserver: NSObjectProtocol?
 
     override init() {
         super.init()
         recorder.onLimitReached = { [weak self] in self?.onLimitReached?() }
     }
 
-    func start() async throws {
+    init(includedBundleIDs: Set<String>?) {
+        self.includedBundleIDs = includedBundleIDs
+        super.init()
+        recorder.onLimitReached = { [weak self] in self?.onLimitReached?() }
+    }
+
+    private func makeFilter() async throws -> SCContentFilter {
         let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
         guard let display = content.displays.first(where: { $0.displayID == CGMainDisplayID() }) ?? content.displays.first else {
             throw SystemAudioCaptureError.noDisplay
         }
-        let filter = SCContentFilter(display: display, excludingWindows: [])
+        guard let ids = includedBundleIDs else { return SCContentFilter(display: display, excludingWindows: []) }
+        let apps = content.applications.filter { ids.contains($0.bundleIdentifier) }
+        owLog("[SystemAudio] Listening to: " + (apps.isEmpty ? "no call app open yet" : apps.map(\.applicationName).sorted().joined(separator: ", ")))
+        return SCContentFilter(display: display, including: apps, exceptingWindows: [])
+    }
+
+    /// Switches between the whole Mac and a set of apps without stopping the capture.
+    func setIncludedBundleIDs(_ ids: Set<String>?) async {
+        includedBundleIDs = ids
+        await updateFilter()
+        await MainActor.run { observeLaunches() }
+    }
+
+    private func updateFilter() async {
+        guard let stream else { return }
+        do {
+            try await stream.updateContentFilter(try await makeFilter())
+        } catch {
+            owLog("[SystemAudio] Filter update failed: \(error)")
+        }
+    }
+
+    @MainActor
+    private func observeLaunches() {
+        if let launchObserver { NSWorkspace.shared.notificationCenter.removeObserver(launchObserver) }
+        launchObserver = nil
+        guard let ids = includedBundleIDs, stream != nil else { return }
+        launchObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didLaunchApplicationNotification, object: nil, queue: .main
+        ) { [weak self] note in
+            let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+            guard let id = app?.bundleIdentifier, ids.contains(id) else { return }
+            // ScreenCaptureKit lists a new app a moment after it launches.
+            Task { [weak self] in
+                try? await Task.sleep(for: .seconds(2))
+                await self?.updateFilter()
+            }
+        }
+    }
+
+    func start() async throws {
+        let filter = try await makeFilter()
         let configuration = SCStreamConfiguration()
         configuration.capturesAudio = true
         configuration.excludesCurrentProcessAudio = true
@@ -139,12 +191,17 @@ final class SystemAudioCapture: NSObject, SCStreamOutput, SCStreamDelegate, @unc
             startedUptime = ProcessInfo.processInfo.systemUptime
         }
         owLog("[SystemAudio] Capture started")
+        await MainActor.run { observeLaunches() }
     }
 
     /// Ends the session and returns everything recorded since `start()`.
     /// - Parameter tail: keeps listening this long first, so the last word that is still
     ///   playing when Bitir is pressed is not cut off.
     func stop(tail: TimeInterval = 0.7) async -> SystemAudioRecording? {
+        if let launchObserver {
+            NSWorkspace.shared.notificationCenter.removeObserver(launchObserver)
+            self.launchObserver = nil
+        }
         if let stream {
             if tail > 0 { try? await Task.sleep(nanoseconds: UInt64(tail * 1_000_000_000)) }
             self.stream = nil

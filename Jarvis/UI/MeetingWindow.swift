@@ -144,6 +144,8 @@ struct MeetingView: View {
     /// The picked meeting, opened from its record; the live one keeps running meanwhile.
     @State private var viewing: MeetingSession?
     @State private var history: [MeetingHistory.Entry] = []
+    /// Search over all meetings, in the list.
+    @State private var historyQuery = ""
     @State private var scrollTarget: UUID?
     @FocusState private var focusedNote: UUID?
     /// Closed each time the window opens.
@@ -159,7 +161,7 @@ struct MeetingView: View {
     var body: some View {
         HStack(spacing: 0) {
             if sidebarShown {
-                MeetingSidebar(current: appState.meeting, history: pastMeetings, selected: $selected,
+                MeetingSidebar(current: appState.meeting, history: pastMeetings, selected: $selected, query: $historyQuery,
                                canStart: appState.meeting.map { !$0.isActive && $0.state != .finishing } ?? true,
                                start: start)
                     .frame(width: 236)
@@ -194,6 +196,7 @@ struct MeetingView: View {
         if let meeting = displayed {
             HStack(spacing: 0) {
                 MeetingTranscriptView(meeting: meeting, isCurrent: selected == nil,
+                                      initialQuery: selected == nil ? "" : historyQuery.trimmingCharacters(in: .whitespaces),
                                       scrollTarget: $scrollTarget, focusedNote: $focusedNote)
                 Rectangle().fill(Ink.hairline).frame(width: 1).ignoresSafeArea()
                 MeetingNotesView(meeting: meeting, scrollTarget: $scrollTarget, focusedNote: $focusedNote)
@@ -202,6 +205,15 @@ struct MeetingView: View {
             .id(ObjectIdentifier(meeting))
         } else if let folder = selected, let entry = history.first(where: { $0.folder == folder }) {
             MeetingFileOnlyView(entry: entry)
+        } else if appState.meetingActive {
+            // Başlat was pressed; the session appears once the speech model is back.
+            VStack(spacing: 10) {
+                ProgressView().controlSize(.small)
+                Text("Toplantı başlıyor…")
+                    .font(Ink.body)
+                    .foregroundStyle(Ink.secondary)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
             MeetingStartView(start: start)
         }
@@ -219,8 +231,17 @@ private struct MeetingSidebar: View {
     let current: MeetingSession?
     let history: [MeetingHistory.Entry]
     @Binding var selected: URL?
+    @Binding var query: String
     let canStart: Bool
     let start: () -> Void
+
+    private var trimmedQuery: String { query.trimmingCharacters(in: .whitespaces) }
+
+    private var shown: [MeetingHistory.Entry] {
+        let q = trimmedQuery
+        guard !q.isEmpty else { return history }
+        return history.filter { $0.title.localizedStandardContains(q) || $0.searchText.localizedStandardContains(q) }
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -235,14 +256,47 @@ private struct MeetingSidebar: View {
             .padding(.leading, 16)
             .padding(.trailing, 8)
             .padding(.bottom, 6)
+            HStack(spacing: 6) {
+                Image(systemName: "magnifyingglass")
+                    .font(.system(size: 11))
+                    .foregroundStyle(Ink.secondary)
+                TextField("Tüm toplantılarda ara", text: $query)
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 12.5))
+                    .onExitCommand { query = "" }
+                if !query.isEmpty {
+                    Button { query = "" } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .font(.system(size: 11))
+                            .foregroundStyle(Ink.tertiary)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(.horizontal, 9)
+            .padding(.vertical, 5)
+            .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 7))
+            .padding(.horizontal, 12)
+            .padding(.bottom, 8)
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 2) {
-                    if let current {
+                    if let current, trimmedQuery.isEmpty {
                         currentRow(current)
                     }
-                    ForEach(history) { entry in
+                    if !trimmedQuery.isEmpty, shown.isEmpty {
+                        Text("Eşleşme yok")
+                            .font(.system(size: 12))
+                            .foregroundStyle(Ink.tertiary)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 6)
+                    }
+                    ForEach(shown) { entry in
                         SidebarRow(title: title(entry), isSelected: selected == entry.folder, dot: nil) {
-                            Text(subtitle(entry))
+                            if let snippet = snippet(entry) {
+                                Text(snippet)
+                            } else {
+                                Text(subtitle(entry))
+                            }
                         } action: {
                             selected = entry.folder
                         }
@@ -294,6 +348,18 @@ private struct MeetingSidebar: View {
 
     private func title(_ entry: MeetingHistory.Entry) -> String {
         shortTitle(entry.hasRecord ? entry.title : "Toplantı ", entry.startedAt)
+    }
+
+    /// The words around the first match, for the row under a search.
+    private func snippet(_ entry: MeetingHistory.Entry) -> String? {
+        let q = trimmedQuery
+        guard !q.isEmpty, let range = entry.searchText.range(of: q, options: [.caseInsensitive, .diacriticInsensitive]) else { return nil }
+        let line = entry.searchText[..<range.lowerBound].lastIndex(of: "\n").map { entry.searchText.index(after: $0) }
+            ?? entry.searchText.startIndex
+        let start = entry.searchText.distance(from: line, to: range.lowerBound) > 24
+            ? entry.searchText.index(range.lowerBound, offsetBy: -20) : line
+        let tail = entry.searchText[start...].prefix { $0 != "\n" }
+        return (start == line ? "" : "…") + tail.trimmingCharacters(in: .whitespaces)
     }
 
     private func subtitle(_ entry: MeetingHistory.Entry) -> String {
@@ -366,9 +432,6 @@ private struct MeetingStartView: View {
             .buttonStyle(.borderedProminent)
             .controlSize(.large)
             .disabled(appState.meeting?.state == .finishing)
-            Rectangle().fill(Ink.hairline).frame(height: 1)
-            MeetingOptionsView()
-                .font(.system(size: 13))
             Spacer()
         }
         .padding(.horizontal, 48)
@@ -703,8 +766,12 @@ private struct MeetingTranscriptView: View {
     @Environment(AppState.self) private var appState
     let meeting: MeetingSession
     let isCurrent: Bool
+    /// A search from the meeting list, shown when this meeting opens.
+    var initialQuery = ""
     @Binding var scrollTarget: UUID?
     var focusedNote: FocusState<UUID?>.Binding
+    @State private var showOptions = false
+    @State private var copied: String?
     @State private var query = ""
     @State private var searching = false
     @FocusState private var searchFocused: Bool
@@ -802,7 +869,14 @@ private struct MeetingTranscriptView: View {
                 }
             }
         }
-        .onAppear { revealed = Set(meeting.lines.map(\.id)) }
+        .onAppear {
+            revealed = Set(meeting.lines.map(\.id))
+            if !initialQuery.isEmpty {
+                query = initialQuery
+                searching = true
+                followLive = false
+            }
+        }
         .onDisappear { player?.stop() }
     }
 
@@ -872,6 +946,15 @@ private struct MeetingTranscriptView: View {
                     Rectangle().fill(Ink.hairline).frame(width: 1, height: 18).padding(.horizontal, 4)
                 }
                 IconButton(symbol: "magnifyingglass", help: "Ara (⌘F)", action: openSearch)
+                if isCurrent, meeting.isActive {
+                    IconButton(symbol: "gearshape", help: "Ayarlar") { showOptions = true }
+                        .popover(isPresented: $showOptions, arrowEdge: .top) {
+                            MeetingOptionsView(showsFileOptions: false) { meeting.setSystemAudio($0) }
+                                .font(.system(size: 13))
+                                .padding(16)
+                                .frame(width: 380)
+                        }
+                }
                 if !meeting.isActive {
                     IconButton(symbol: "folder", help: "Klasörde göster") {
                         NSWorkspace.shared.activateFileViewerSelecting([meeting.transcriptURL])
@@ -1133,9 +1216,18 @@ private struct MeetingTranscriptView: View {
 
     private func summarySection(_ summary: String) -> some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("Özet")
-                .font(Ink.heading)
-                .foregroundStyle(Ink.text)
+            HStack(spacing: 6) {
+                Text("Özet")
+                    .font(Ink.heading)
+                    .foregroundStyle(Ink.text)
+                Spacer()
+                if let tasks = MeetingSummarizer.tasksText(title: meeting.title, startedAt: meeting.startedAt, summary: summary) {
+                    shareMenu("Görevleri paylaş", symbol: "checklist", text: tasks)
+                        .help("Kararlar ve kimin ne yapacağı")
+                }
+                shareMenu("Özeti paylaş", symbol: "square.and.arrow.up",
+                          text: MeetingSummarizer.shareText(title: meeting.title, startedAt: meeting.startedAt, summary: summary))
+            }
             Text((try? AttributedString(markdown: summary, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))) ?? AttributedString(summary))
                 .font(Ink.body)
                 .foregroundStyle(Ink.text)
@@ -1159,6 +1251,23 @@ private struct MeetingTranscriptView: View {
             }
         }
         .padding(.top, 10)
+    }
+
+    /// Copy, or any share service (Mail, Mesajlar, Notlar…); nothing is sent without the user.
+    private func shareMenu(_ title: String, symbol: String, text: String) -> some View {
+        Menu {
+            Button(copied == title ? "Kopyalandı" : "Kopyala") {
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(text, forType: .string)
+                copied = title
+            }
+            ShareLink("Paylaş", item: text, subject: Text(meeting.title))
+        } label: {
+            Label(title, systemImage: symbol)
+                .font(Ink.small)
+        }
+        .menuStyle(.borderlessButton)
+        .fixedSize()
     }
 
     private func todoRow(_ todo: String) -> some View {
@@ -1257,26 +1366,40 @@ struct MeetingParagraph: Identifiable {
 
 /// Folder, audio file, call audio and summary; shared by the meeting window and Ayarlar › Toplantı.
 struct MeetingOptionsView: View {
-    @AppStorage(MeetingSettings.systemAudioKey) private var captureSystemAudio = true
+    /// Off in a running meeting: folder and audio file are fixed when it starts.
+    var showsFileOptions = true
+    var onSystemAudioChange: ((MeetingSystemAudio) -> Void)?
+    @AppStorage(MeetingSettings.systemAudioKey) private var systemAudio = MeetingSettings.systemAudio.rawValue
     @AppStorage(MeetingSettings.saveAudioKey) private var saveAudio = false
     @AppStorage(MeetingSettings.summaryKey) private var summaryMode = MeetingSummaryMode.off.rawValue
     @AppStorage(MeetingSettings.folderKey) private var folderPath = ""
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            VStack(alignment: .leading, spacing: 4) {
-                Text("Kayıt klasörü")
-                HStack {
-                    Text(displayFolder)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                        .foregroundStyle(.secondary)
-                    Spacer(minLength: 4)
-                    Button("Değiştir…", action: chooseFolder)
+            if showsFileOptions {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Kayıt klasörü")
+                    HStack {
+                        Text(displayFolder)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                            .foregroundStyle(.secondary)
+                        Spacer(minLength: 4)
+                        Button("Değiştir…", action: chooseFolder)
+                    }
                 }
             }
-            Toggle("Bilgisayar sesini de dinle (Zoom, Meet, Discord…)", isOn: $captureSystemAudio)
-            Toggle("Ses kaydını da sakla (.m4a)", isOn: $saveAudio)
+            Picker("Bilgisayar sesi", selection: $systemAudio) {
+                ForEach(MeetingSystemAudio.allCases) { mode in
+                    Text(mode.title).tag(mode.rawValue)
+                }
+            }
+            .onChange(of: systemAudio) { _, raw in
+                if let mode = MeetingSystemAudio(rawValue: raw) { onSystemAudioChange?(mode) }
+            }
+            if showsFileOptions {
+                Toggle("Ses kaydını da sakla (.m4a)", isOn: $saveAudio)
+            }
             Picker("Toplantı özeti", selection: $summaryMode) {
                 ForEach(MeetingSummaryMode.allCases) { mode in
                     Text(mode.title).tag(mode.rawValue)

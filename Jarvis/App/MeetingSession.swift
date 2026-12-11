@@ -99,8 +99,10 @@ final class MeetingSession {
     let folderURL: URL
     let transcriptURL: URL
     let audioURL: URL?
-    let capturesSystem: Bool
-    let summaryMode: MeetingSummaryMode
+    /// What the meeting hears besides the mic; changeable while it runs.
+    private(set) var systemAudio: MeetingSystemAudio
+    /// Mac sound was heard at some point (diagnostics).
+    @ObservationIgnored private var capturedSystem = false
     var title: String
 
     private var registry: MeetingSpeakerRegistry
@@ -132,8 +134,7 @@ final class MeetingSession {
         self.speakerModel = speakerModel
         self.language = language
         self.micDeviceID = micDeviceID
-        capturesSystem = MeetingSettings.captureSystemAudio
-        summaryMode = MeetingSettings.summaryMode
+        systemAudio = MeetingSettings.systemAudio
         registry = MeetingSpeakerRegistry(ownProfile: ownProfile, library: MeetingVoiceLibrary.shared.load())
 
         let stamp = MeetingMarkdown.formatter("yyyy-MM-dd HH.mm").string(from: startedAt)
@@ -172,8 +173,7 @@ final class MeetingSession {
         transcriptURL = folder.appendingPathComponent("Toplantı.md")
         let audio = folder.appendingPathComponent("Ses.m4a")
         audioURL = FileManager.default.fileExists(atPath: audio.path) ? audio : nil
-        capturesSystem = false
-        summaryMode = .off
+        systemAudio = .off
         transcriber = nil
         speakerModel = nil
         language = ""
@@ -185,32 +185,21 @@ final class MeetingSession {
 
     func start() async throws {
         if let audioURL {
-            audio = try MeetingAudioRecorder(url: audioURL, mixesSystem: capturesSystem)
+            // Always mixes: Mac sound can be turned on during the meeting.
+            audio = try MeetingAudioRecorder(url: audioURL, mixesSystem: true)
         }
         let (stream, continuation) = AsyncStream<MeetingWork>.makeStream()
         work = continuation
-        let onSegment: @Sendable (MeetingSource, Date, Double, MeetingSegment) -> Void = { [weak self] source, origin, streamStart, segment in
-            let start = origin.addingTimeInterval(Double(segment.startSample) / Double(MeetingSegmenter.sampleRate))
-            continuation.yield(MeetingWork(source: source, start: start, streamStart: streamStart, segment: segment))
-            Task { @MainActor in self?.pendingCount += 1 }
-        }
-        let audio = self.audio
-        let onAudio: @Sendable ([Float], MeetingSource) -> Void = { samples, source in audio?.add(samples, from: source) }
-
         await makeSpeakerStreams()
-        let micPipeline = MeetingSourcePipeline(source: .mic, speakerStream: speakerStreams[.mic],
-                                                onSegment: onSegment, onAudio: onAudio)
+        let micPipeline = makePipeline(.mic)
         self.micPipeline = micPipeline
         let mic = try MeetingMicCapture(deviceID: micDeviceID) { micPipeline.ingest($0) }
         try mic.start()
         self.mic = mic
         audioStartedAt = Date()
 
-        if capturesSystem {
-            let systemPipeline = MeetingSourcePipeline(source: .system, speakerStream: speakerStreams[.system],
-                                                       onSegment: onSegment, onAudio: onAudio)
-            self.systemPipeline = systemPipeline
-            await startSystemAudio(systemPipeline)
+        if systemAudio != .off {
+            await turnOnSystemAudio()
         }
 
         activity = ProcessInfo.processInfo.beginActivity(
@@ -224,18 +213,77 @@ final class MeetingSession {
         state = .running
         if let event = CalendarController.currentEventTitle() { title = event }
         save()
-        owLog("[Meeting] Started: system audio=\(capturesSystem) audio file=\(audioURL != nil) summary=\(summaryMode.rawValue) folder=\(folderURL.path)")
+        owLog("[Meeting] Started: system audio=\(systemAudio.rawValue) audio file=\(audioURL != nil) folder=\(folderURL.path)")
+    }
+
+    private func makePipeline(_ source: MeetingSource) -> MeetingSourcePipeline {
+        let continuation = work
+        let onSegment: @Sendable (MeetingSource, Date, Double, MeetingSegment) -> Void = { [weak self] source, origin, streamStart, segment in
+            let start = origin.addingTimeInterval(Double(segment.startSample) / Double(MeetingSegmenter.sampleRate))
+            continuation?.yield(MeetingWork(source: source, start: start, streamStart: streamStart, segment: segment))
+            Task { @MainActor in self?.pendingCount += 1 }
+        }
+        let audio = self.audio
+        return MeetingSourcePipeline(source: source, speakerStream: speakerStreams[source], onSegment: onSegment,
+                                     onAudio: { samples, source in audio?.add(samples, from: source) })
+    }
+
+    /// Ayarlar in the meeting window: Mac sound is turned on, off or narrowed at once.
+    func setSystemAudio(_ mode: MeetingSystemAudio) {
+        guard isActive, mode != systemAudio else { return }
+        let old = systemAudio
+        systemAudio = mode
+        owLog("[Meeting] System audio: \(old.rawValue) → \(mode.rawValue)")
+        Task {
+            if mode == .off {
+                systemAudioProblem = nil
+                let capture = system
+                system = nil
+                // Flushes the sentence in progress.
+                systemPipeline?.setPaused(true)
+                _ = await capture?.stop(tail: 0)
+            } else if let system {
+                await system.setIncludedBundleIDs(mode.bundleIDs)
+            } else {
+                await turnOnSystemAudio()
+            }
+        }
+    }
+
+    private func turnOnSystemAudio() async {
+        if speakerStreams[.system] == nil, speakerStreams[.mic] != nil,
+           let made = await MeetingSpeakerStream.make(count: 1) {
+            speakerStreams[.system] = made[0]
+        }
+        let pipeline: MeetingSourcePipeline
+        if let systemPipeline {
+            pipeline = systemPipeline
+            if state != .paused { pipeline.setPaused(false) }
+        } else {
+            pipeline = makePipeline(.system)
+            systemPipeline = pipeline
+            if state == .paused { pipeline.setPaused(true) }
+        }
+        capturedSystem = true
+        await startSystemAudio(pipeline)
     }
 
     private func startSystemAudio(_ pipeline: MeetingSourcePipeline) async {
-        let capture = SystemAudioCapture()
+        let capture = SystemAudioCapture(includedBundleIDs: systemAudio.bundleIDs)
         capture.onSamples = { pipeline.ingest($0) }
         capture.onError = { [weak self] message in
             Task { @MainActor [weak self] in self?.systemAudioFailed(message) }
         }
         do {
             try await capture.start()
+            // Turned off while it was starting.
+            guard systemAudio != .off, isActive else {
+                _ = await capture.stop(tail: 0)
+                return
+            }
             system = capture
+            // The audio file lines Mac sound up with the mic from here.
+            audio?.alignSystem()
             systemAudioProblem = nil
         } catch {
             systemAudioFailed(error.localizedDescription)
@@ -258,7 +306,7 @@ final class MeetingSession {
         Task { [weak self] in
             _ = await old?.stop(tail: 0)
             try? await Task.sleep(for: .seconds(3))
-            guard let self, self.isActive, self.system == nil, let pipeline = self.systemPipeline else { return }
+            guard let self, self.isActive, self.systemAudio != .off, self.system == nil, let pipeline = self.systemPipeline else { return }
             await self.startSystemAudio(pipeline)
         }
     }
@@ -314,6 +362,7 @@ final class MeetingSession {
         owLog("[Meeting] Ended: \(lines.count) lines, \(speakers.count) speakers")
         logDiagnostics()
 
+        let summaryMode = MeetingSettings.summaryMode
         if summaryMode != .off, !lines.isEmpty {
             status = "Özet yazılıyor…"
             do {
@@ -444,12 +493,13 @@ final class MeetingSession {
     /// One Sortformer stream per source, sharing the diarization model. Without it (model
     /// missing or failed to load) segments are assigned whole, by their own voice embedding.
     private func makeSpeakerStreams() async {
-        guard let streams = await MeetingSpeakerStream.make(count: capturesSystem ? 2 : 1) else {
+        let withSystem = systemAudio != .off
+        guard let streams = await MeetingSpeakerStream.make(count: withSystem ? 2 : 1) else {
             owLog("[Meeting] Speaker stream unavailable, segments are assigned whole")
             return
         }
         speakerStreams[.mic] = streams[0]
-        if capturesSystem { speakerStreams[.system] = streams[1] }
+        if withSystem { speakerStreams[.system] = streams[1] }
     }
 
     private func handle(_ item: MeetingWork) async {
@@ -521,7 +571,7 @@ final class MeetingSession {
                          seconds: own.reduce(0) { $0 + $1.end.timeIntervalSince($1.start) })
         }
         let duration = (endedAt ?? Date()).timeIntervalSince(startedAt)
-        for line in diagnostics.report(duration: duration, capturesSystem: capturesSystem,
+        for line in diagnostics.report(duration: duration, capturesSystem: capturedSystem,
                                        hasSpeakerStream: !speakerStreams.isEmpty,
                                        hasOwnProfile: registry.hasOwnProfile, bestOwnScore: registry.bestOwnScore,
                                        undecidedSlots: slots.undecidedCount, speakers: totals) {
