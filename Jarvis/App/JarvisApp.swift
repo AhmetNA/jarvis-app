@@ -157,8 +157,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     ) {
         let action = response.actionIdentifier
         let id = response.notification.request.identifier
+        let category = response.notification.request.content.categoryIdentifier
         Task { @MainActor in
-            TimerManager.shared.handleAction(action, notificationID: id)
+            if category == MeetingDetector.category {
+                MeetingDetector.shared.handle(action: action)
+            } else {
+                TimerManager.shared.handleAction(action, notificationID: id)
+            }
             completionHandler()
         }
     }

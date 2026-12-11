@@ -523,6 +523,13 @@ private struct MeetingHeader: View {
             if let problem = meeting.systemAudioProblem, meeting.isActive {
                 warning(problem)
             }
+            if meeting.systemAudioSilent, meeting.isActive, isCurrent {
+                HStack(spacing: 10) {
+                    warning("Görüşmenin sesi gelmiyor.")
+                    Button("Tüm Mac sesini dinle") { meeting.listenToAllMacSound() }
+                        .controlSize(.small)
+                }
+            }
             if let error = appState.meetingStartError, isCurrent {
                 warning(error)
             }
@@ -1371,6 +1378,7 @@ struct MeetingOptionsView: View {
     var onSystemAudioChange: ((MeetingSystemAudio) -> Void)?
     @AppStorage(MeetingSettings.systemAudioKey) private var systemAudio = MeetingSettings.systemAudio.rawValue
     @AppStorage(MeetingSettings.saveAudioKey) private var saveAudio = false
+    @AppStorage(MeetingSettings.detectCallsKey) private var detectCalls = true
     @AppStorage(MeetingSettings.summaryKey) private var summaryMode = MeetingSummaryMode.off.rawValue
     @AppStorage(MeetingSettings.folderKey) private var folderPath = ""
 
@@ -1399,6 +1407,7 @@ struct MeetingOptionsView: View {
             }
             if showsFileOptions {
                 Toggle("Ses kaydını da sakla (.m4a)", isOn: $saveAudio)
+                Toggle("Görüşme başlayınca kaydetmeyi sor (Zoom, Meet, Teams…)", isOn: $detectCalls)
             }
             Picker("Toplantı özeti", selection: $summaryMode) {
                 ForEach(MeetingSummaryMode.allCases) { mode in

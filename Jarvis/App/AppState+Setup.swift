@@ -47,6 +47,7 @@ extension AppState {
 
         // Keep Bluetooth buds out of call mode before anything opens the mic.
         DefaultInputGuard.shared.start()
+        MeetingDetector.shared.start()
 
         // Enumerate input devices for the picker + BT detection
         refreshInputDevices()

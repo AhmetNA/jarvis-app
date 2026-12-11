@@ -59,6 +59,7 @@ enum MeetingSettings {
     static let legacySystemAudioKey = "meetingCaptureSystemAudio"
     static let systemAudioKey = "meetingSystemAudio"
     static let summaryKey = "meetingSummaryMode"
+    static let detectCallsKey = "meetingDetectCalls"
 
     static var defaultFolder: URL {
         FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask)[0]
@@ -83,6 +84,11 @@ enum MeetingSettings {
             return mode
         }
         return UserDefaults.standard.object(forKey: legacySystemAudioKey) as? Bool == false ? .off : .callAppsAndBrowsers
+    }
+
+    /// Ask with a notification when a call app starts using the mic.
+    static var detectCalls: Bool {
+        UserDefaults.standard.object(forKey: detectCallsKey) as? Bool ?? true
     }
 
     static var summaryMode: MeetingSummaryMode {

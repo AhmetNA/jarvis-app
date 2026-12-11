@@ -62,6 +62,21 @@ private final class MeetingSourcePipeline: @unchecked Sendable {
     }
 }
 
+/// When Mac sound was last loud enough to be speech, fed from the capture queue.
+private final class HeardClock: @unchecked Sendable {
+    private let lock = NSLock()
+    private var last = ProcessInfo.processInfo.systemUptime
+
+    func reset() { lock.withLock { last = ProcessInfo.processInfo.systemUptime } }
+
+    func note(_ samples: [Float]) {
+        guard samples.contains(where: { abs($0) > 0.01 }) else { return }
+        reset()
+    }
+
+    var quietSeconds: TimeInterval { ProcessInfo.processInfo.systemUptime - lock.withLock { last } }
+}
+
 private struct MeetingWork: Sendable {
     let source: MeetingSource
     let start: Date
@@ -103,6 +118,12 @@ final class MeetingSession {
     private(set) var systemAudio: MeetingSystemAudio
     /// Mac sound was heard at some point (diagnostics).
     @ObservationIgnored private var capturedSystem = false
+    /// A call app holds the mic but none of its sound arrives: its app may be missing from
+    /// the list, so the window offers to hear the whole Mac.
+    private(set) var systemAudioSilent = false
+    static let silentCallSeconds: TimeInterval = 40
+    @ObservationIgnored private let systemHeard = HeardClock()
+    @ObservationIgnored private var silenceWatch: Task<Void, Never>?
     var title: String
 
     private var registry: MeetingSpeakerRegistry
@@ -211,6 +232,7 @@ final class MeetingSession {
             }
         }
         state = .running
+        watchSilentCall()
         if let event = CalendarController.currentEventTitle() { title = event }
         save()
         owLog("[Meeting] Started: system audio=\(systemAudio.rawValue) audio file=\(audioURL != nil) folder=\(folderURL.path)")
@@ -228,11 +250,42 @@ final class MeetingSession {
                                      onAudio: { samples, source in audio?.add(samples, from: source) })
     }
 
+    /// Every 5 s while the meeting runs: is a call on (an app holds the mic) with no sound from it?
+    private func watchSilentCall() {
+        silenceWatch = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(5))
+                guard let self, self.isActive else { return }
+                let narrowed = self.systemAudio == .callApps || self.systemAudio == .callAppsAndBrowsers
+                guard narrowed, self.state == .running, self.system != nil,
+                      self.systemHeard.quietSeconds >= Self.silentCallSeconds else {
+                    self.systemAudioSilent = false
+                    continue
+                }
+                let calls = await Task.detached {
+                    MeetingDetector.callAppNames(MeetingDetector.micUsers(), ownPID: ProcessInfo.processInfo.processIdentifier)
+                }.value
+                if !calls.isEmpty, !self.systemAudioSilent {
+                    owLog("[Meeting] No sound from call apps for \(Int(Self.silentCallSeconds)) s while \(calls.sorted().joined(separator: ", ")) holds the mic")
+                }
+                self.systemAudioSilent = !calls.isEmpty
+            }
+        }
+    }
+
+    /// The silent-call warning's button: the whole Mac from now on, this meeting and the next.
+    func listenToAllMacSound() {
+        UserDefaults.standard.set(MeetingSystemAudio.all.rawValue, forKey: MeetingSettings.systemAudioKey)
+        setSystemAudio(.all)
+    }
+
     /// Ayarlar in the meeting window: Mac sound is turned on, off or narrowed at once.
     func setSystemAudio(_ mode: MeetingSystemAudio) {
         guard isActive, mode != systemAudio else { return }
         let old = systemAudio
         systemAudio = mode
+        systemAudioSilent = false
+        systemHeard.reset()
         owLog("[Meeting] System audio: \(old.rawValue) → \(mode.rawValue)")
         Task {
             if mode == .off {
@@ -270,7 +323,12 @@ final class MeetingSession {
 
     private func startSystemAudio(_ pipeline: MeetingSourcePipeline) async {
         let capture = SystemAudioCapture(includedBundleIDs: systemAudio.bundleIDs)
-        capture.onSamples = { pipeline.ingest($0) }
+        let heard = systemHeard
+        heard.reset()
+        capture.onSamples = { samples in
+            heard.note(samples)
+            pipeline.ingest(samples)
+        }
         capture.onError = { [weak self] message in
             Task { @MainActor [weak self] in self?.systemAudioFailed(message) }
         }
@@ -326,6 +384,7 @@ final class MeetingSession {
         micPipeline?.setPaused(false)
         systemPipeline?.setPaused(false)
         closePause()
+        systemHeard.reset()
         state = .running
     }
 
@@ -338,6 +397,9 @@ final class MeetingSession {
     func stop() async {
         guard isActive else { return }
         closePause()
+        silenceWatch?.cancel()
+        silenceWatch = nil
+        systemAudioSilent = false
         state = .finishing
         status = "Son konuşmalar yazılıyor…"
         mic?.stop()

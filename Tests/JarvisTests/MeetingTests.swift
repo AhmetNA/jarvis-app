@@ -356,6 +356,18 @@ final class MeetingTests: XCTestCase {
         XCTAssertEqual(mixer.add([0.2], from: .mic), [Float(0.2) + 0.5])
     }
 
+    func testCallAppsHoldingTheMic() {
+        let users: [MeetingDetector.MicUser] = [
+            .init(pid: 10, bundleID: "us.zoom.xos"),
+            .init(pid: 11, bundleID: "com.google.Chrome.helper"),
+            .init(pid: 12, bundleID: "com.apple.WebKit.GPU"),
+            .init(pid: 13, bundleID: "com.spotify.client"),
+            .init(pid: 99, bundleID: "com.microsoft.teams2"),
+        ]
+        XCTAssertEqual(MeetingDetector.callAppNames(users, ownPID: 99), ["Zoom", "Chrome", "Safari"])
+        XCTAssertEqual(MeetingDetector.callAppNames([.init(pid: 5, bundleID: "com.jarvis.app")], ownPID: 1), [])
+    }
+
     func testSystemAudioModes() {
         XCTAssertNil(MeetingSystemAudio.all.bundleIDs)
         XCTAssertEqual(MeetingSystemAudio.off.bundleIDs, [])
