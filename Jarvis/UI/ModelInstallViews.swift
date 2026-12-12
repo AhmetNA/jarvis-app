@@ -8,13 +8,15 @@ struct OllamaModelInstallRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             if !appState.ollamaAvailable {
-                HStack {
-                    Text("Ollama kurulu değil ya da çalışmıyor.")
-                        .font(.caption).foregroundStyle(.orange)
-                    Button("Ollama'yı indir") { NSWorkspace.shared.open(URL(string: "https://ollama.com/download")!) }
-                        .controlSize(.small)
-                    Button("Yeniden dene") { Task { await appState.refreshOllamaStatus() } }
-                        .controlSize(.small)
+                if ModelDownloads.isInstalled(.ollama) {
+                    HStack {
+                        Text("Ollama çalışmıyor.")
+                            .font(.caption).foregroundStyle(.orange)
+                        Button("Yeniden dene") { Task { await appState.refreshOllamaStatus() } }
+                            .controlSize(.small)
+                    }
+                } else {
+                    ModelDownloadRow(item: .ollama)
                 }
             } else if let pulling = puller.model {
                 Text("\(pulling) indiriliyor — \(puller.status ?? "")")
@@ -72,6 +74,73 @@ struct PocketVoiceInstallRow: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
+        }
+    }
+}
+
+/// Settings › Modeller: everything Jarvis downloads, one button each.
+struct ModelDownloadsSection: View {
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            ForEach(ModelDownloads.Item.allCases) { item in
+                ModelDownloadRow(item: item)
+            }
+        }
+    }
+}
+
+struct ModelDownloadRow: View {
+    @Environment(AppState.self) private var appState
+    let item: ModelDownloads.Item
+    private var downloads: ModelDownloads { .shared }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack {
+                Text(loc(item.title))
+                Spacer()
+                if let job = downloads.jobs[item] {
+                    Text(job.status).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                } else if installed {
+                    Label("İndirildi", systemImage: "checkmark.circle.fill")
+                        .font(.caption).foregroundStyle(.green)
+                } else {
+                    Button(String(format: loc("İndir (%@)"), item.size)) {
+                        downloads.install(item) { await finished() }
+                    }
+                    .controlSize(.small)
+                    .disabled(item == .spotifyGemma && !appState.ollamaAvailable)
+                }
+            }
+            if let job = downloads.jobs[item] {
+                if let fraction = job.fraction {
+                    ProgressView(value: fraction)
+                } else {
+                    ProgressView().progressViewStyle(.linear)
+                }
+            } else if item == .spotifyGemma && !installed && !appState.ollamaAvailable {
+                Text("Önce Ollama'yı indirin.").font(.caption).foregroundStyle(.secondary)
+            }
+            if let failure = downloads.failures[item] {
+                Text(String(format: loc("İndirilemedi: %@"), failure))
+                    .font(.caption).foregroundStyle(.red)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    private var installed: Bool {
+        switch item {
+        case .ollama: appState.ollamaAvailable || ModelDownloads.isInstalled(.ollama)
+        case .spotifyGemma: appState.spotifyParserInstalled
+        case .setfit: appState.setFitStatus.hasPrefix(loc("Hazır")) || ModelDownloads.isInstalled(.setfit)
+        }
+    }
+
+    private func finished() async {
+        switch item {
+        case .ollama, .spotifyGemma: await appState.refreshOllamaStatus()
+        case .setfit: appState.applyDecisionEngine()
         }
     }
 }

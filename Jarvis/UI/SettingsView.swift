@@ -199,6 +199,9 @@ struct SettingsView: View {
                 keepBuiltInMicSection
             }
         case .models:
+            jarvisSettingsGroup("İndirilecek modeller") {
+                ModelDownloadsSection()
+            }
             jarvisSettingsGroup("Yazıya dökme") {
                 VStack(alignment: .leading, spacing: 6) {
                     transcriptionModelSection

@@ -61,61 +61,16 @@ final class PocketVoiceInstaller {
         }
     }
 
-    /// uv from Homebrew or an earlier install; otherwise Astral's installer puts it in
-    /// `Application Support/Jarvis/bin` without touching shell profiles.
     private func ensureUV() async throws -> URL {
-        let home = FileManager.default.homeDirectoryForCurrentUser.path
-        let own = JarvisVoice.supportDirectory.appendingPathComponent("bin")
-        let candidates = [own.appendingPathComponent("uv").path, "/opt/homebrew/bin/uv", "/usr/local/bin/uv", home + "/.local/bin/uv"]
-        if let found = candidates.first(where: { FileManager.default.isExecutableFile(atPath: $0) }) {
-            return URL(fileURLWithPath: found)
-        }
-        status = "uv indiriliyor…"
-        try await runLogged("/bin/sh", ["-c", "curl -LsSf https://astral.sh/uv/install.sh | sh"], path: "",
-                            extraEnvironment: ["UV_INSTALL_DIR": own.path, "UV_NO_MODIFY_PATH": "1"])
-        let uv = own.appendingPathComponent("uv")
-        guard FileManager.default.isExecutableFile(atPath: uv.path) else { throw InstallError("uv kurulamadı") }
-        return uv
+        try await SetupProcess.ensureUV(log: Self.logPath, onLine: Self.show)
     }
 
-    /// Runs a tool, appending its output to the install log and showing its latest line.
-    private func runLogged(_ tool: String, _ arguments: [String], path: String,
-                           extraEnvironment: [String: String] = [:]) async throws {
-        try FileManager.default.createDirectory(at: JarvisVoice.supportDirectory, withIntermediateDirectories: true)
-        if !FileManager.default.fileExists(atPath: Self.logPath) {
-            FileManager.default.createFile(atPath: Self.logPath, contents: nil)
-        }
-        let log = try FileHandle(forWritingTo: URL(fileURLWithPath: Self.logPath))
-        log.seekToEndOfFile()
-        let pipe = Pipe()
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: tool)
-        process.arguments = arguments
-        var environment = ProcessInfo.processInfo.environment
-        let base = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
-        environment["PATH"] = path.isEmpty ? base : path + ":" + base
-        environment.merge(extraEnvironment) { $1 }
-        process.environment = environment
-        process.standardOutput = pipe
-        process.standardError = pipe
-        pipe.fileHandleForReading.readabilityHandler = { handle in
-            let data = handle.availableData
-            guard !data.isEmpty else { return }
-            log.write(data)
-            let last = String(decoding: data, as: UTF8.self)
-                .split(whereSeparator: \.isNewline).last.map(String.init)?
-                .trimmingCharacters(in: .whitespaces)
-            if let last, !last.isEmpty {
-                Task { @MainActor in PocketVoiceInstaller.shared.status = String(last.prefix(90)) }
-            }
-        }
-        let status: Int32 = try await withCheckedThrowingContinuation { continuation in
-            process.terminationHandler = { continuation.resume(returning: $0.terminationStatus) }
-            do { try process.run() } catch { continuation.resume(throwing: error) }
-        }
-        pipe.fileHandleForReading.readabilityHandler = nil
-        try? log.close()
-        guard status == 0 else { throw InstallError("kurulum yarıda kaldı (kod \(status)); ayrıntı: \(Self.logPath)") }
+    private func runLogged(_ tool: String, _ arguments: [String], path: String) async throws {
+        try await SetupProcess.run(tool, arguments, log: Self.logPath, path: path, onLine: Self.show)
+    }
+
+    private nonisolated static func show(_ line: String) {
+        Task { @MainActor in PocketVoiceInstaller.shared.status = line }
     }
 
     /// Keeps an installed voice's server.py and reference clip in step with this app version.

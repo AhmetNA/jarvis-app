@@ -214,7 +214,23 @@ final class MeetingSession {
         await makeSpeakerStreams()
         let micPipeline = makePipeline(.mic)
         self.micPipeline = micPipeline
-        let mic = try MeetingMicCapture(deviceID: micDeviceID) { micPipeline.ingest($0) }
+        // A call app starting at the same moment (e.g. buds switching to call mode) makes Core
+        // Audio rebuild its devices; for a moment the mic reports no format. Retry briefly.
+        var attempt = 0
+        var made: MeetingMicCapture?
+        while made == nil {
+            do {
+                made = try MeetingMicCapture(deviceID: micDeviceID) { micPipeline.ingest($0) }
+            } catch HALInputCaptureError.noUsableFormat where attempt < 10 {
+                attempt += 1
+                try await Task.sleep(for: .milliseconds(300))
+            } catch HALInputCaptureError.noUsableFormat {
+                owLog("[Meeting] Mic \(micDeviceID) reported no usable format after \(attempt) retries")
+                throw MeetingStartError.micNotReady
+            }
+        }
+        if attempt > 0 { owLog("[Meeting] Mic ready after \(attempt) retries") }
+        let mic = made!
         try mic.start()
         self.mic = mic
         audioStartedAt = Date()

@@ -70,7 +70,7 @@ final class SetFitDecider {
         var confident: Bool = false
     }
 
-    static var supportDirectory: URL {
+    nonisolated static var supportDirectory: URL {
         FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("Jarvis/decider")
     }
@@ -104,8 +104,8 @@ final class SetFitDecider {
 
         if await server.health() == nil {
             guard server.isInstalled else {
-                status = "Kurulu değil — terminalde: decision_model/install.sh"
-                owLog("[Decider] SetFit not installed — run decision_model/install.sh. Using Ollama")
+                status = "İndirilmemiş — Ayarlar › Modeller'den indirin"
+                owLog("[Decider] SetFit not installed — download it in Settings › Models. Using Ollama")
                 return
             }
             do {
@@ -154,7 +154,7 @@ final class SetFitDecider {
         status = "Kapalı"
     }
 
-    private func reload() async {
+    func reload() async {
         var request = URLRequest(url: Self.baseURL.appendingPathComponent("reload"), timeoutInterval: 90)
         request.httpMethod = "POST"
         request.httpBody = try? JSONSerialization.data(withJSONObject: ["variant": Self.variant])

@@ -147,7 +147,11 @@ extension AppState {
     func chatReply(to text: String, recalled: [String] = [], deferUnrecognized: Bool = false, filler: Bool = false) async -> (text: String?, heard: Bool) {
         guard ollamaAvailable || JarvisChat.cloudReady else {
             owLog("[Chat] Neither Ollama nor the cloud model available")
-            showFlowBarMessage(L("Ollama kapalı ve bulut modeli ayarlı değil, sohbet edemiyorum", "Ollama is off and no cloud model is set, I can't chat"))
+            if ModelDownloads.isInstalled(.ollama) {
+                showFlowBarMessage(L("Ollama kapalı ve bulut modeli ayarlı değil, sohbet edemiyorum", "Ollama is off and no cloud model is set, I can't chat"), durationMs: 4000)
+            } else {
+                showFlowBarMessage(L("Yerel model indirilmemiş — Ayarlar › Modeller'den Ollama'yı indirin", "No local model — download Ollama in Settings › Models"), durationMs: 4000)
+            }
             await speakReply(jarvisReply.failure(L("yerel model şu an kapalı", "the local model is off right now")))
             return (nil, false)
         }

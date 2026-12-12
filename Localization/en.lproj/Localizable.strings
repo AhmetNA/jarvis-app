@@ -436,3 +436,15 @@
 "Kur (~1 GB)" = "Install (~1 GB)";
 "Kuruluyor…" = "Installing…";
 "Bu Mac'te, internetsiz çalışır." = "Runs on this Mac, offline.";
+
+/* Settings › Modeller downloads */
+"İndirilecek modeller" = "Models to download";
+"Ollama (yerel dil modeli çalıştırıcısı)" = "Ollama (runs the local language model)";
+"Karar modeli (SetFit)" = "Decision model (SetFit)";
+"Spotify komut modeli (Jarvis Gemma)" = "Spotify command model (Jarvis Gemma)";
+"İndirildi" = "Downloaded";
+"İndir (%@)" = "Download (%@)";
+"İndirilemedi: %@" = "Couldn't download: %@";
+"Önce Ollama'yı indirin." = "Download Ollama first.";
+"Ollama çalışmıyor." = "Ollama is not running.";
+"İndirilmemiş — Ayarlar › Modeller'den indirin" = "Not downloaded — download it in Settings › Models";

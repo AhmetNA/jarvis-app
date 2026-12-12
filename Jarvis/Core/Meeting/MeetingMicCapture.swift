@@ -75,3 +75,13 @@ final class MeetingMicCapture: @unchecked Sendable {
         onSamples(Array(UnsafeBufferPointer(start: data[0], count: Int(output.frameLength))))
     }
 }
+
+enum MeetingStartError: LocalizedError {
+    case micNotReady
+
+    var errorDescription: String? {
+        switch self {
+        case .micNotReady: "Mikrofon hazır değil, birkaç saniye sonra yeniden dene."
+        }
+    }
+}

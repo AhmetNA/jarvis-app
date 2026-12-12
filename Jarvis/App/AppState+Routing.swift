@@ -1487,6 +1487,11 @@ extension AppState {
                             run, initialText, rawText: rawText, targetApp: targetApp,
                             misheard: misheard, appliedPairs: appliedCorrectionPairs
                         )
+                    } else if self.llmCleanupEnabled && !self.cleanupAvailable,
+                              let notice = ModelDownloads.shared.missingNotice("cleanup", L(
+                                  "Temizleme modeli indirilmemiş — Ayarlar › Modeller'den indirin",
+                                  "Cleanup model not downloaded — download it in Settings › Models")) {
+                        self.showFlowBarMessage(notice, durationMs: 4000)
                     }
                 case .clipboardOnly(let reason):
                     self.lastInjectedText = ""

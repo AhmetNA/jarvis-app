@@ -78,8 +78,10 @@ extension AppState {
         setupWakeWordListener()
         setupRemoteControl()
 
-        // Check Ollama availability
+        // Check Ollama availability (an Ollama installed from Settings is started here)
+        await ModelDownloads.shared.startOwnOllamaIfNeeded()
         await refreshOllamaStatus()
+        Task { await ModelDownloads.shared.updateInstalledModels { await self.refreshOllamaStatus() } }
         owLog("[Jarvis] Ollama available: \(ollamaAvailable)")
         owLog("[Jarvis] Selected cleanup available: \(cleanupAvailable)")
 
@@ -351,6 +353,7 @@ extension AppState {
         let model = ollamaModel
         cleanupAvailable = ollamaAvailable ? await LLMCleanup.isModelInstalled(model) : false
         await SpotifyManager.refreshParserInstalled()
+        spotifyParserInstalled = SpotifyManager.parserInstalled
         if cleanupAvailable && llmCleanupEnabled {
             Task.detached(priority: .utility) { await LLMCleanup.warmUp(model: model) }
         }

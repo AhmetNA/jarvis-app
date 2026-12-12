@@ -363,6 +363,8 @@ final class AppState {
     }
     var recordingDuration: TimeInterval = 0.0
     var ollamaAvailable: Bool = false
+    /// The fine-tuned Spotify Gemma is in Ollama (mirrors `SpotifyManager.parserInstalled` for Settings).
+    var spotifyParserInstalled = false
     /// Availability of the selected cleanup engine.
     var cleanupAvailable: Bool = false
     var modelLoaded: Bool = false {
