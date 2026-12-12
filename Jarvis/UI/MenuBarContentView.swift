@@ -13,6 +13,9 @@ struct MenuBarContentView: View {
             if !appState.accessibilityGranted {
                 accessibilityRow
             }
+            if let release = AppUpdater.shared.available {
+                updateRow(release)
+            }
 
             wakeWordRow
 
@@ -94,6 +97,30 @@ struct MenuBarContentView: View {
                 .labelsHidden()
                 .accessibilityLabel("“Jarvis” sözcüğünü dinle")
                 .help(loc(appState.wakeWordStatus))
+        }
+        .padding(10)
+        .liquidGlass(in: RoundedRectangle(cornerRadius: 14, style: .continuous), interactive: true)
+    }
+
+    private func updateRow(_ release: AppUpdater.Release) -> some View {
+        let updater = AppUpdater.shared
+        return HStack(spacing: 10) {
+            Image(systemName: "arrow.down.circle.fill")
+                .foregroundStyle(Color.accentColor)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Güncelleme var: \(release.version)")
+                    .font(.subheadline.weight(.semibold))
+                if let status = updater.status {
+                    Text(status)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            Spacer(minLength: 4)
+            Button("Güncelle") { updater.install() }
+                .controlSize(.small)
+                .disabled(updater.installing)
         }
         .padding(10)
         .liquidGlass(in: RoundedRectangle(cornerRadius: 14, style: .continuous), interactive: true)

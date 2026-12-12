@@ -126,6 +126,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
             owLog("Starting setup...")
             await AppState.shared.setup()
         }
+        AppUpdater.shared.start()
+        DispatchQueue.global(qos: .utility).async { PocketVoiceInstaller.syncInstalledFiles() }
     }
 
     func applicationWillTerminate(_ notification: Notification) {

@@ -81,6 +81,12 @@ fi
 # not in SwiftPM's resource bundle, so they live outside Jarvis/Resources.
 cp -R Localization/*.lproj "$APP_DIR/Resources/"
 
+# The default voice (Pocket TTS) installs from Settings: it runs this setup.sh from the bundle.
+mkdir -p "$APP_DIR/Resources/servers/tts_pocket_server" "$APP_DIR/Resources/servers/tts_server"
+cp servers/tts_pocket_server/setup.sh servers/tts_pocket_server/server.py servers/tts_pocket_server/requirements.txt \
+    "$APP_DIR/Resources/servers/tts_pocket_server/"
+cp servers/tts_server/jarvis_ref.wav "$APP_DIR/Resources/servers/tts_server/"
+
 # Copy app icon and set in Info.plist
 cp "Jarvis/Resources/AppIcon.icns" "$APP_DIR/Resources/AppIcon.icns" 2>/dev/null || true
 /usr/libexec/PlistBuddy -c "Delete :CFBundleIconFile" "$APP_DIR/Info.plist" 2>/dev/null || true

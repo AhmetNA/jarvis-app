@@ -13,7 +13,7 @@ final class LocalPocketTTSProvider: LocalServerVoice {
     nonisolated static let descriptor = SpeechProviderDescriptor(
         id: "pocket",
         title: "Yerel — Pocket TTS (Türkçe)",
-        summary: "Bu Mac'te, internetsiz çalışır. Kurulum: app/servers/tts_pocket_server/setup.sh",
+        summary: "Bu Mac'te, internetsiz çalışır.",
         models: [SpeechModelOption(id: voiceModel, title: "Pocket TTS Turkish", detail: "Jarvis klonu, CPU'da çalışır.")],
         needsAPIKey: false,
         make: { _, _, _ in LocalPocketTTSProvider.shared }

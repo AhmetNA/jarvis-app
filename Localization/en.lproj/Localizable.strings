@@ -316,7 +316,6 @@
 "Bu Mac'te, internetsiz çalışır. Kurulum: app/servers/tts_server/setup.sh" = "Runs on this Mac, offline. Setup: app/servers/tts_server/setup.sh";
 "Jarvis referans sesinden klonlanır." = "Cloned from the Jarvis reference voice.";
 "Yerel — Pocket TTS (Türkçe)" = "Local — Pocket TTS (Turkish)";
-"Bu Mac'te, internetsiz çalışır. Kurulum: app/servers/tts_pocket_server/setup.sh" = "Runs on this Mac, offline. Setup: app/servers/tts_pocket_server/setup.sh";
 "Jarvis klonu, CPU'da çalışır." = "Jarvis clone, runs on the CPU.";
 "Ses ayrıştırma modeli henüz hazır değil" = "The voice separation model isn't ready yet";
 "Ses ayrıştırma için geçersiz kayıt" = "Invalid recording for voice separation";
@@ -425,3 +424,15 @@
 "Son kayıt" = "Last recording";
 "Metni kopyala" = "Copy text";
 "Kopyalandı" = "Copied";
+
+/* Updates and model downloads */
+"Güncelle" = "Update";
+"Ollama kurulu değil ya da çalışmıyor." = "Ollama is not installed or not running.";
+"Ollama'yı indir" = "Download Ollama";
+"Yeniden dene" = "Try again";
+"Seçili model bu Mac'te yok." = "The selected model is not on this Mac.";
+"İndir" = "Download";
+"Ses kurulu değil; kurulana kadar Jarvis sessiz cevap verir." = "The voice is not installed; Jarvis replies silently until it is.";
+"Kur (~1 GB)" = "Install (~1 GB)";
+"Kuruluyor…" = "Installing…";
+"Bu Mac'te, internetsiz çalışır." = "Runs on this Mac, offline.";

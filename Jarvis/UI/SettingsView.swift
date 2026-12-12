@@ -444,9 +444,7 @@ struct SettingsView: View {
                 .font(.caption2)
                 .foregroundStyle(.secondary)
                 if !appState.cleanupAvailable {
-                    Text("Seçili model kurulu değil — terminalde: ollama pull \(appState.ollamaModel)")
-                        .font(.caption)
-                        .foregroundStyle(.orange)
+                    OllamaModelInstallRow()
                 }
             }
         }
@@ -996,9 +994,7 @@ struct SettingsView: View {
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
             if !appState.cleanupAvailable {
-                Text("Seçili model kurulu değil — terminalde: ollama pull \(appState.ollamaModel)")
-                    .font(.caption)
-                    .foregroundStyle(.orange)
+                OllamaModelInstallRow()
             }
         }
     }
@@ -1121,6 +1117,9 @@ struct SettingsView: View {
                     Button("Ekle") { selectedTab = .accounts }
                         .controlSize(.small)
                 }
+            }
+            if appState.voiceProviderID == LocalPocketTTSProvider.descriptor.id {
+                PocketVoiceInstallRow()
             }
             sentenceTestRow
         }

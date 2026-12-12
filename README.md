@@ -73,6 +73,8 @@ curl -fsSL https://raw.githubusercontent.com/AhmetNA/jarvis-app/main/install.sh 
 
 This downloads the latest ready-built release into `/Applications` and launches it; no build tools are needed. Run the same command again to update.
 
+Jarvis also checks GitHub for a newer release a minute after launch and every 6 hours after that (one request to `api.github.com`, nothing about you is sent). When there is one, the menu shows **Güncelleme var**; **Güncelle** installs it and reopens Jarvis.
+
 You can also download `Jarvis-arm64.zip` from the [Releases](https://github.com/AhmetNA/jarvis-app/releases) page. The app is not notarized by Apple, so macOS blocks the first launch of a browser download: right-click `Jarvis.app` › **Open**, or use **System Settings › Privacy & Security › Open Anyway**.
 
 ### 2. Install Ollama (recommended)

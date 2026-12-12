@@ -9,6 +9,13 @@ REPO="AhmetNA/jarvis-app"
 APP="build/Jarvis.app"
 ZIP="build/Jarvis-arm64.zip"
 
+# Installed apps compare this tag with their CFBundleShortVersionString to offer the update.
+VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' Jarvis/Info.plist)"
+if [ "$TAG" != "v$VERSION" ]; then
+    echo "Error: tag $TAG does not match CFBundleShortVersionString $VERSION in Jarvis/Info.plist."
+    exit 1
+fi
+
 if [ -n "$(git status --porcelain)" ]; then
     echo "Error: commit your changes first; the release must match a pushed commit."
     exit 1
