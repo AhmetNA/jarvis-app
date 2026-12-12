@@ -27,7 +27,7 @@ final class ModelDownloads {
         }
         var size: String {
             switch self {
-            case .ollama: "~100 MB"
+            case .ollama: "~200 MB"
             case .setfit: "~250 MB"
             case .spotifyGemma: "~5 GB"
             }
