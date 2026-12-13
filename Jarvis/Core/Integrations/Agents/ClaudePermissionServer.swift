@@ -17,8 +17,10 @@ final class ClaudePermissionServer {
         guard listener == nil, let port = NWEndpoint.Port(rawValue: Self.port) else { return }
         let parameters = NWParameters.tcp
         parameters.requiredInterfaceType = .loopback
+        // Bind the socket to 127.0.0.1 itself; the interface filter alone still binds `*`.
+        parameters.requiredLocalEndpoint = .hostPort(host: .ipv4(.loopback), port: port)
         parameters.allowLocalEndpointReuse = true
-        guard let listener = try? NWListener(using: parameters, on: port) else {
+        guard let listener = try? NWListener(using: parameters) else {
             owLog("[ClaudePermission] Could not listen on \(Self.port)")
             return
         }
