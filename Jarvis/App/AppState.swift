@@ -551,6 +551,16 @@ final class AppState {
             updateRemoteControl()
         }
     }
+    /// The recording about to start comes from four fingers on the trackpad: it starts hidden,
+    /// so a four-finger swipe never flashes the bar (`revealTrackpadHold`).
+    var nextRecordingIsTrackpadHold = false
+    /// Settings › Dictation: four fingers held on the trackpad record like a held Fn key.
+    var trackpadHoldEnabled = UserDefaults.standard.object(forKey: "trackpadHoldEnabled") as? Bool ?? true {
+        didSet {
+            UserDefaults.standard.set(trackpadHoldEnabled, forKey: "trackpadHoldEnabled")
+            if trackpadHoldEnabled { TrackpadHold.shared.start() } else { TrackpadHold.shared.stop() }
+        }
+    }
     /// Settings › Jarvis: shows on the lock screen whether Jarvis is awake or listening.
     var lockScreenIndicatorEnabled = UserDefaults.standard.object(forKey: "lockScreenIndicatorEnabled") as? Bool ?? true {
         didSet {

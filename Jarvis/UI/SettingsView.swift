@@ -243,6 +243,8 @@ struct SettingsView: View {
             Divider()
             secondaryGroup {
                 textFormattingSection
+                Divider()
+                trackpadHoldSection
             }
         case .corrections:
             EmptyView()  // Full-height layout, drawn by `body`.
@@ -425,6 +427,23 @@ struct SettingsView: View {
                         .controlSize(.small)
                 }
             }
+        }
+    }
+
+    private var trackpadHoldSection: some View {
+        @Bindable var appState = appState
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Label("Trackpad'de 4 parmakla basılı tut", systemImage: "hand.raised.fingers.spread")
+                Spacer()
+                Toggle("Trackpad'de 4 parmakla basılı tut", isOn: $appState.trackpadHoldEnabled)
+                    .toggleStyle(.switch)
+                    .labelsHidden()
+            }
+            Text("Dört parmağı trackpad'de tuttuğunuz sürece kaydeder, kaldırınca yazar; Fn'yi basılı tutmak gibi.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
         }
     }
 

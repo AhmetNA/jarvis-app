@@ -39,10 +39,12 @@ extension AppState {
             hotkey?.externalCancelHandsFree()
             return
         }
-        let startsHidden = hiddenRequested && recordingTrigger == .wakeWord
+        let trackpadHold = nextRecordingIsTrackpadHold
+        nextRecordingIsTrackpadHold = false
+        let startsHidden = (hiddenRequested && recordingTrigger == .wakeWord) || trackpadHold
         // The voice matched before the recording began: it starts shown, with the chime it skipped.
-        if startsHidden && pendingWakeSpeakerVerified { WakeChime.play() }
-        wakeSessionHidden = startsHidden && !pendingWakeSpeakerVerified
+        if startsHidden && !trackpadHold && pendingWakeSpeakerVerified { WakeChime.play() }
+        wakeSessionHidden = startsHidden && (trackpadHold || !pendingWakeSpeakerVerified)
         let commandFollowUp = recordingTrigger == .followUp ? pendingCommandFollowUp : nil
         pendingCommandFollowUp = nil
         let claudeRecap = recordingTrigger == .followUp ? pendingClaudeMessage : nil
@@ -1658,6 +1660,19 @@ extension AppState {
         if let hold = hiddenWakeMediaHold {
             hiddenWakeMediaHold = nil
             recordingMedia.begin(sparingYouTube: true, holdingPause: hold && wakeProbation != nil)
+        }
+    }
+
+    /// Four fingers stayed still for 300 ms: a real hold, not a swipe. Shows the recording it
+    /// started hidden and runs the media pause it put off; no chime, like Fn.
+    func revealTrackpadHold() {
+        guard wakeSessionHidden, recordingState == .recording,
+              activeTranscriptionSession?.trigger == .fnHold else { return }
+        wakeSessionHidden = false
+        owLog("[TrackpadHold] Hold confirmed — recording shown")
+        if hiddenWakeMediaHold != nil {
+            hiddenWakeMediaHold = nil
+            recordingMedia.begin()
         }
     }
 

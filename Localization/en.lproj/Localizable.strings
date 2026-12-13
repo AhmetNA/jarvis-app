@@ -448,3 +448,5 @@
 "Önce Ollama'yı indirin." = "Download Ollama first.";
 "Ollama çalışmıyor." = "Ollama is not running.";
 "İndirilmemiş — Ayarlar › Modeller'den indirin" = "Not downloaded — download it in Settings › Models";
+"Trackpad'de 4 parmakla basılı tut" = "Hold four fingers on the trackpad";
+"Dört parmağı trackpad'de tuttuğunuz sürece kaydeder, kaldırınca yazar; Fn'yi basılı tutmak gibi." = "Records while four fingers rest on the trackpad and types it when you lift them, like holding Fn.";

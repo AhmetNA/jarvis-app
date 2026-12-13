@@ -184,6 +184,17 @@ extension AppState {
                 }
             }
         }
+        hotkey?.onDiscard = { [weak self] in
+            DispatchQueue.main.async { self?.discardActiveRecording(reason: "trackpad hold too short or moved") }
+        }
+        TrackpadHold.shared.onBegan = { [weak self] in
+            guard let self else { return }
+            // Set before startRecording runs (queued by onPress): the recording starts hidden.
+            self.nextRecordingIsTrackpadHold = self.hotkey?.trackpadHoldBegan() == true
+        }
+        TrackpadHold.shared.onConfirmed = { [weak self] in self?.revealTrackpadHold() }
+        TrackpadHold.shared.onEnded = { [weak self] discard in self?.hotkey?.trackpadHoldEnded(discard: discard) }
+        if trackpadHoldEnabled { TrackpadHold.shared.start() }
         hotkey?.onTapInstalled = { [weak self] in
             DispatchQueue.main.async { self?.accessibilityGranted = true }
         }

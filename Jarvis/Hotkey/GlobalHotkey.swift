@@ -160,7 +160,7 @@ final class GlobalHotkey {
                 onPress()
             }
         case .holding:
-            if !isPressed {
+            if !isPressed, !trackpadHolding {
                 mode = .idle
                 onRelease()
             }
@@ -169,6 +169,33 @@ final class GlobalHotkey {
             // open mic is the exception: Fn ends the mode.
             if isPressed, screenModeKeys { DispatchQueue.main.async { self.onScreenModeExit?() } }
         }
+    }
+
+    // MARK: - Four fingers held on the trackpad (same as a Fn hold)
+
+    /// The current hold came from the trackpad: Fn's release must not end it.
+    private var trackpadHolding = false
+    /// Fired instead of `onRelease` when a trackpad hold was too short or slid: drop the audio.
+    var onDiscard: (() -> Void)?
+
+    /// Returns `false` when another recording is in charge and the hold starts nothing.
+    @discardableResult
+    func trackpadHoldBegan() -> Bool {
+        guard mode == .idle, !fnSuppressed, !screenModeKeys else { return false }
+        trigger = .fnHold
+        trackpadHolding = true
+        mode = .holding
+        onPress()
+        return true
+    }
+
+    func trackpadHoldEnded(discard: Bool) {
+        guard trackpadHolding else { return }
+        trackpadHolding = false
+        // Space locked it into hands-free, or the Jarvis key took it over: nothing to end here.
+        guard mode == .holding else { return }
+        mode = .idle
+        if discard { onDiscard?() } else { onRelease() }
     }
 
     // MARK: - Space key (hands-free toggle)
