@@ -139,13 +139,18 @@ extension AppState {
 
     private func closeRecordingHistory(_ session: RecordingTranscriptionSession) async -> UUID? {
         let recordingID = await recordingHistoryStore.activeRecordingID(sessionID: session.id)
+        let previewText = AudioSegmentation.joinTranscripts(session.segmentTexts)
+        // A weak wake nothing confirmed and that gave no text: media woke it, not the user.
+        let falseWake = session.wakeStayedHidden
+            && previewText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         do {
             savedRecordings = try await recordingHistoryStore.finish(
                 sessionID: session.id,
                 // A command's follow-up window heard the song or video it started: never kept.
                 keep: !session.isCancelled && !session.historySaveFailed && session.queuedSampleCount >= 6_400
-                    && !(session.followsCommand && (session.mediaWasPlaying || session.speakersPlayed)),
-                previewText: AudioSegmentation.joinTranscripts(session.segmentTexts),
+                    && !(session.followsCommand && (session.mediaWasPlaying || session.speakersPlayed))
+                    && !falseWake,
+                previewText: previewText,
                 whisperSegments: session.allSegmentTexts.count,
                 trigger: session.trigger
             )

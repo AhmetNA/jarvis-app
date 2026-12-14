@@ -174,6 +174,7 @@ extension AppState {
             mic: recordingMic, pausesMedia: pausesMedia, claudeMessage: claudeMessage, commandFollowUp: commandFollowUp,
             overReply: overReply, echoCancellation: echoCancellation, playbackHeard: playbackHeard
         )
+        session.wakeStayedHidden = wakeSessionHidden && recordingTrigger == .wakeWord
         activeTranscriptionSession = session
         pendingTranscriptionCount += 1
 
@@ -1654,6 +1655,7 @@ extension AppState {
     func revealWakeSession(_ why: String) {
         guard wakeSessionHidden else { return }
         wakeSessionHidden = false
+        activeTranscriptionSession?.wakeStayedHidden = false
         owLog("[WakeWord] Hidden session shown — \(why)")
         guard recordingState == .recording else { return }
         WakeChime.play()

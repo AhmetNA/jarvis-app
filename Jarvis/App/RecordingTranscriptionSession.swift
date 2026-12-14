@@ -51,6 +51,8 @@ final class RecordingTranscriptionSession {
     var followsCommand = false
     /// A weak wake Whisper didn't confirm, and the user's voice hasn't followed yet.
     var wakeUnconfirmed = false
+    /// A weak wake that started hidden and was never shown: media or someone else woke it.
+    var wakeStayedHidden = false
     /// A weak wake Whisper didn't confirm, whoever's voice it was: only a command is taken from
     /// it. The user's talk to someone else matches the profile and was pasted (5 Nov 2026).
     var wakeWordUnheard = false

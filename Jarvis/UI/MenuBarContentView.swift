@@ -245,9 +245,15 @@ struct MenuBarContentView: View {
         .liquidGlass(in: RoundedRectangle(cornerRadius: 14, style: .continuous), interactive: true)
     }
 
+    /// Recordings that gave no text (a too-short or silent Fn press) stay on disk but not here.
+    private var shownRecordings: [SavedRecording] {
+        appState.savedRecordings.filter { $0.previewText?.isEmpty != true }
+    }
+
     @ViewBuilder
     private var recordingsSection: some View {
-        if let latest = appState.savedRecordings.first {
+        let recordings = shownRecordings
+        if let latest = recordings.first {
             Divider()
 
             Button {
@@ -282,9 +288,9 @@ struct MenuBarContentView: View {
             .disabled(latest.transcript?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
             .help(loc("Metni kopyala"))
 
-            if appState.savedRecordings.count > 1 {
+            if recordings.count > 1 {
                 Menu {
-                    ForEach(appState.savedRecordings.dropFirst()) { recording in
+                    ForEach(recordings.dropFirst()) { recording in
                         Button(recording.menuLabel) {
                             appState.replayRecording(recording)
                         }
@@ -294,7 +300,7 @@ struct MenuBarContentView: View {
                     HStack {
                         Label("Önceki kayıtlar", systemImage: "clock.arrow.circlepath")
                         Spacer()
-                        Text("\(appState.savedRecordings.count - 1)")
+                        Text("\(recordings.count - 1)")
                             .foregroundStyle(.secondary)
                         Image(systemName: "chevron.down")
                             .font(.caption2)
