@@ -77,6 +77,18 @@ private final class HeardClock: @unchecked Sendable {
     var quietSeconds: TimeInterval { ProcessInfo.processInfo.systemUptime - lock.withLock { last } }
 }
 
+/// When the mic last delivered a buffer, stamped by the capture callback. A mic that is merely
+/// quiet keeps delivering; only a dead or removed device stops, so the user being silent while
+/// others talk never counts.
+private final class MicPulse: @unchecked Sendable {
+    private let lock = NSLock()
+    private var last = ProcessInfo.processInfo.systemUptime
+
+    func beat() { lock.withLock { last = ProcessInfo.processInfo.systemUptime } }
+
+    var silentSeconds: TimeInterval { ProcessInfo.processInfo.systemUptime - lock.withLock { last } }
+}
+
 private struct MeetingWork: Sendable {
     let source: MeetingSource
     let start: Date
@@ -101,6 +113,14 @@ final class MeetingSession {
     private(set) var pendingCount = 0
     private(set) var status: String?
     private(set) var systemAudioProblem: String?
+    /// The mic stopped sending audio, or the meeting moved to another one.
+    private(set) var micProblem: String?
+    /// The mic delivered nothing for this long: the device is dead, not just quiet.
+    static let deadMicSeconds: TimeInterval = 10
+    @ObservationIgnored private let micPulse = MicPulse()
+    @ObservationIgnored private var micDead = false
+    /// The mic went dead while still listed: AppState moves the meeting to another mic if it can.
+    @ObservationIgnored var onMicDead: (() -> Void)?
     private(set) var summary: String?
     private(set) var notes: [MeetingNote] = []
     /// The note "Nota ekle" writes into: the one last added or edited.
@@ -133,7 +153,8 @@ final class MeetingSession {
     @ObservationIgnored private var slots = MeetingSlotSpeakers()
     @ObservationIgnored private var diagnostics = MeetingDiagnostics()
     private let language: String
-    private let micDeviceID: AudioDeviceID
+    private(set) var micDeviceID: AudioDeviceID
+    private(set) var micName: String
     @ObservationIgnored private var mic: MeetingMicCapture?
     @ObservationIgnored private var system: SystemAudioCapture?
     @ObservationIgnored private var micPipeline: MeetingSourcePipeline?
@@ -149,12 +170,13 @@ final class MeetingSession {
 
     init(transcriber: WhisperTranscriptionService, speakerModel: TargetSpeakerModelProvider,
          language: String,
-         micDeviceID: AudioDeviceID, ownProfile: [[Float]]) throws {
+         micDeviceID: AudioDeviceID, micName: String, ownProfile: [[Float]]) throws {
         startedAt = Date()
         self.transcriber = transcriber
         self.speakerModel = speakerModel
         self.language = language
         self.micDeviceID = micDeviceID
+        self.micName = micName
         systemAudio = MeetingSettings.systemAudio
         registry = MeetingSpeakerRegistry(ownProfile: ownProfile, library: MeetingVoiceLibrary.shared.load())
 
@@ -199,6 +221,7 @@ final class MeetingSession {
         speakerModel = nil
         language = ""
         micDeviceID = 0
+        micName = ""
         state = .finished
     }
 
@@ -214,25 +237,7 @@ final class MeetingSession {
         await makeSpeakerStreams()
         let micPipeline = makePipeline(.mic)
         self.micPipeline = micPipeline
-        // A call app starting at the same moment (e.g. buds switching to call mode) makes Core
-        // Audio rebuild its devices; for a moment the mic reports no format. Retry briefly.
-        var attempt = 0
-        var made: MeetingMicCapture?
-        while made == nil {
-            do {
-                made = try MeetingMicCapture(deviceID: micDeviceID) { micPipeline.ingest($0) }
-            } catch HALInputCaptureError.noUsableFormat where attempt < 10 {
-                attempt += 1
-                try await Task.sleep(for: .milliseconds(300))
-            } catch HALInputCaptureError.noUsableFormat {
-                owLog("[Meeting] Mic \(micDeviceID) reported no usable format after \(attempt) retries")
-                throw MeetingStartError.micNotReady
-            }
-        }
-        if attempt > 0 { owLog("[Meeting] Mic ready after \(attempt) retries") }
-        let mic = made!
-        try mic.start()
-        self.mic = mic
+        mic = try await openMic(micDeviceID, pipeline: micPipeline)
         audioStartedAt = Date()
 
         if systemAudio != .off {
@@ -254,6 +259,88 @@ final class MeetingSession {
         owLog("[Meeting] Started: system audio=\(systemAudio.rawValue) audio file=\(audioURL != nil) folder=\(folderURL.path)")
     }
 
+    /// Opens and starts `deviceID` for the mic pipeline. A call app starting at the same moment
+    /// (e.g. buds switching to call mode) makes Core Audio rebuild its devices; for a moment the
+    /// mic reports no format. Retry briefly.
+    private func openMic(_ deviceID: AudioDeviceID, pipeline: MeetingSourcePipeline) async throws -> MeetingMicCapture {
+        let pulse = micPulse
+        var attempt = 0
+        while true {
+            do {
+                let made = try MeetingMicCapture(deviceID: deviceID) { samples in
+                    pulse.beat()
+                    pipeline.ingest(samples)
+                }
+                if attempt > 0 { owLog("[Meeting] Mic ready after \(attempt) retries") }
+                pulse.beat()
+                try made.start()
+                return made
+            } catch HALInputCaptureError.noUsableFormat where attempt < 10 {
+                attempt += 1
+                try await Task.sleep(for: .milliseconds(300))
+            } catch HALInputCaptureError.noUsableFormat {
+                owLog("[Meeting] Mic \(deviceID) reported no usable format after \(attempt) retries")
+                throw MeetingStartError.micNotReady
+            }
+        }
+    }
+
+    /// The meeting's mic was removed or went dead: go on with `deviceID`. The only time a
+    /// meeting changes mic; the lines from here are timed from the new mic's first audio.
+    func switchMic(to deviceID: AudioDeviceID, name: String, ownProfile: [[Float]]) async {
+        guard isActive, deviceID != micDeviceID, let micPipeline else { return }
+        let lost = micName
+        mic?.stop()
+        mic = nil
+        // Flushes what the old mic had and restarts the clock, so a gap can't shift later lines.
+        micPipeline.setPaused(true)
+        if state != .paused { micPipeline.setPaused(false) }
+        registry.setOwnProfile(ownProfile)
+        micDeviceID = deviceID
+        micName = name
+        do {
+            mic = try await openMic(deviceID, pipeline: micPipeline)
+            micDead = false
+            owLog("[Meeting] Mic switched: \(lost) → \(name)")
+            showMicNotice("\(lost) koptu, \(name) ile devam ediliyor.")
+        } catch {
+            owLog("[Meeting] Mic switch to \(name) failed: \(error)")
+            micProblem = "Mikrofon açılamadı: \(name)"
+        }
+    }
+
+    /// The mic is gone and there is nothing to move to.
+    func micLost() {
+        guard isActive else { return }
+        owLog("[Meeting] Mic \(micName) lost, no other mic")
+        micProblem = "Mikrofon koptu: \(micName). Senin sesin yazılmıyor."
+    }
+
+    private func showMicNotice(_ text: String) {
+        micProblem = text
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(10))
+            guard let self, self.micProblem == text else { return }
+            self.micProblem = nil
+        }
+    }
+
+    /// Every 5 s check: has the mic stopped delivering audio altogether?
+    private func checkMicPulse() {
+        guard state == .running, mic != nil else { return }
+        let silent = micPulse.silentSeconds
+        if silent >= Self.deadMicSeconds, !micDead {
+            micDead = true
+            owLog("[Meeting] Mic \(micName) sent no audio for \(Int(silent)) s")
+            micProblem = "Mikrofondan ses gelmiyor: \(micName)"
+            onMicDead?()
+        } else if silent < Self.deadMicSeconds, micDead {
+            micDead = false
+            owLog("[Meeting] Mic \(micName) is sending audio again")
+            micProblem = nil
+        }
+    }
+
     private func makePipeline(_ source: MeetingSource) -> MeetingSourcePipeline {
         let continuation = work
         let onSegment: @Sendable (MeetingSource, Date, Double, MeetingSegment) -> Void = { [weak self] source, origin, streamStart, segment in
@@ -272,6 +359,7 @@ final class MeetingSession {
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(5))
                 guard let self, self.isActive else { return }
+                self.checkMicPulse()
                 let narrowed = self.systemAudio == .callApps || self.systemAudio == .callAppsAndBrowsers
                 guard narrowed, self.state == .running, self.system != nil,
                       self.systemHeard.quietSeconds >= Self.silentCallSeconds else {
@@ -401,6 +489,7 @@ final class MeetingSession {
         systemPipeline?.setPaused(false)
         closePause()
         systemHeard.reset()
+        micPulse.beat()
         state = .running
     }
 
@@ -416,6 +505,7 @@ final class MeetingSession {
         silenceWatch?.cancel()
         silenceWatch = nil
         systemAudioSilent = false
+        micProblem = nil
         state = .finishing
         status = "Son konuşmalar yazılıyor…"
         mic?.stop()

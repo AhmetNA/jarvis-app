@@ -137,6 +137,44 @@ final class MeetingDetector {
         }
     }
 
+    /// Input devices the call apps' processes are capturing from right now (not Jarvis), so a
+    /// meeting records the mic the call itself uses.
+    nonisolated static func callInputDeviceIDs(ownPID: pid_t) -> [AudioDeviceID] {
+        var address = AudioObjectPropertyAddress(mSelector: kAudioHardwarePropertyProcessObjectList,
+                                                 mScope: kAudioObjectPropertyScopeGlobal,
+                                                 mElement: kAudioObjectPropertyElementMain)
+        let system = AudioObjectID(kAudioObjectSystemObject)
+        var size: UInt32 = 0
+        guard AudioObjectGetPropertyDataSize(system, &address, 0, nil, &size) == noErr, size > 0 else { return [] }
+        var objects = [AudioObjectID](repeating: 0, count: Int(size) / MemoryLayout<AudioObjectID>.size)
+        guard AudioObjectGetPropertyData(system, &address, 0, nil, &size, &objects) == noErr else { return [] }
+        var result: [AudioDeviceID] = []
+        for object in objects {
+            var running: UInt32 = 0
+            guard read(object, kAudioProcessPropertyIsRunningInput, &running), running != 0 else { continue }
+            var pid: pid_t = 0
+            guard read(object, kAudioProcessPropertyPID, &pid), pid != ownPID else { continue }
+            var bundleAddress = AudioObjectPropertyAddress(mSelector: kAudioProcessPropertyBundleID,
+                                                           mScope: kAudioObjectPropertyScopeGlobal,
+                                                           mElement: kAudioObjectPropertyElementMain)
+            var bundle: Unmanaged<CFString>?
+            var bundleSize = UInt32(MemoryLayout<Unmanaged<CFString>?>.size)
+            guard AudioObjectGetPropertyData(object, &bundleAddress, 0, nil, &bundleSize, &bundle) == noErr,
+                  let id = bundle?.takeRetainedValue() as String?,
+                  callApps.contains(where: { id.hasPrefix($0.prefix) }) else { continue }
+            var devicesAddress = AudioObjectPropertyAddress(mSelector: kAudioProcessPropertyDevices,
+                                                            mScope: kAudioObjectPropertyScopeInput,
+                                                            mElement: kAudioObjectPropertyElementMain)
+            var devicesSize: UInt32 = 0
+            guard AudioObjectGetPropertyDataSize(object, &devicesAddress, 0, nil, &devicesSize) == noErr,
+                  devicesSize > 0 else { continue }
+            var devices = [AudioDeviceID](repeating: 0, count: Int(devicesSize) / MemoryLayout<AudioDeviceID>.size)
+            guard AudioObjectGetPropertyData(object, &devicesAddress, 0, nil, &devicesSize, &devices) == noErr else { continue }
+            result.append(contentsOf: devices.filter { !result.contains($0) })
+        }
+        return result
+    }
+
     private nonisolated static func read<T>(_ object: AudioObjectID, _ selector: AudioObjectPropertySelector, _ value: inout T) -> Bool {
         var address = AudioObjectPropertyAddress(mSelector: selector, mScope: kAudioObjectPropertyScopeGlobal,
                                                  mElement: kAudioObjectPropertyElementMain)

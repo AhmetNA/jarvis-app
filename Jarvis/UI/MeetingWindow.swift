@@ -520,6 +520,9 @@ private struct MeetingHeader: View {
                         .padding(.leading, 4)
                 }
             }
+            if let problem = meeting.micProblem, meeting.isActive {
+                warning(problem)
+            }
             if let problem = meeting.systemAudioProblem, meeting.isActive {
                 warning(problem)
             }

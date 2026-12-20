@@ -35,6 +35,10 @@ extension AppState {
             hotkey?.externalCancelHandsFree()
             stopRecording()
         }
+        if let meeting, meeting.isActive, let lost = removed.first(where: { $0.id == meeting.micDeviceID }) {
+            owLog("[Input] Meeting mic \(lost.name) disconnected")
+            moveMeetingMic(away: lost.id)
+        }
         if let pending = pendingWhisperWake, removed.contains(where: { $0.uid == pending.inputUID }) {
             cancelPendingWhisperWake(reason: "wake microphone disconnected")
         }

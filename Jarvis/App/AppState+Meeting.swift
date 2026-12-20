@@ -14,15 +14,10 @@ extension AppState {
             return
         }
         if systemAudioEnabled { stopSystemAudioListening(tail: 0) }
-        let deviceUID = resolvedInputDeviceUID
-        guard let deviceID = deviceUID.flatMap(AudioEngine.audioDeviceID(forUID:)) ?? AudioEngine.defaultInputDeviceID() else {
+        guard let choice = meetingMicChoice() else {
             meetingStartError = "Mikrofon bulunamadı."
             return
         }
-        let micKind = TargetSpeakerMic(device: AudioEngine.availableInputDevices().first { $0.uid == deviceUID })
-        let profile = Self.sessionTargetSpeakerProfile(
-            mic: micKind, mac: targetSpeakerProfile, buds: budsTargetSpeakerProfile, external: externalTargetSpeakerProfile
-        )
         meetingStartError = nil
         // Set first: the wake listener lets go of the mic and Jarvis stops talking.
         meetingActive = true
@@ -32,9 +27,13 @@ extension AppState {
             do {
                 let session = try MeetingSession(
                     transcriber: transcriber, speakerModel: targetSpeakerModel, language: language,
-                    micDeviceID: deviceID, ownProfile: profile?.embeddings ?? []
+                    micDeviceID: choice.id, micName: choice.name, ownProfile: choice.profile
                 )
                 session.onEnded = { [weak self] in self?.meetingActive = false }
+                session.onMicDead = { [weak self, weak session] in
+                    guard let session else { return }
+                    self?.moveMeetingMic(away: session.micDeviceID)
+                }
                 meeting = session
                 try await session.start()
             } catch {
@@ -44,6 +43,37 @@ extension AppState {
                 meetingActive = false
             }
         }
+    }
+
+    /// The meeting's mic: the one the call app is capturing from (so it is the mic the user
+    /// speaks into for the call), else the priority list, else the Mac mic. `excluding` is a
+    /// mic that just died.
+    func meetingMicChoice(excluding dead: AudioDeviceID? = nil) -> (id: AudioDeviceID, name: String, profile: [[Float]])? {
+        let devices = AudioEngine.availableInputDevices().filter { $0.id != dead }
+        let callIDs = MeetingDetector.callInputDeviceIDs(ownPID: ProcessInfo.processInfo.processIdentifier)
+        let listed = resolvedInputDeviceUID
+        let device = devices.first { callIDs.contains($0.id) }
+            ?? devices.first { $0.uid == listed }
+            ?? devices.first(where: \.isBuiltIn)
+        if let device, callIDs.contains(device.id) {
+            owLog("[Meeting] Mic: \(device.name), the call app's mic")
+        }
+        guard let id = device?.id ?? (dead == nil ? AudioEngine.defaultInputDeviceID() : nil) else { return nil }
+        let profile = Self.sessionTargetSpeakerProfile(
+            mic: TargetSpeakerMic(device: device), mac: targetSpeakerProfile,
+            buds: budsTargetSpeakerProfile, external: externalTargetSpeakerProfile
+        )
+        return (id, device?.name ?? "Sistem mikrofonu", profile?.embeddings ?? [])
+    }
+
+    /// The meeting's mic was removed or went dead: move it to the next mic, or say it's gone.
+    func moveMeetingMic(away dead: AudioDeviceID) {
+        guard let meeting, meeting.isActive, meeting.micDeviceID == dead else { return }
+        guard let next = meetingMicChoice(excluding: dead) else {
+            meeting.micLost()
+            return
+        }
+        Task { await meeting.switchMic(to: next.id, name: next.name, ownProfile: next.profile) }
     }
 
     func stopMeeting() {

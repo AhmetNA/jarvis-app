@@ -53,7 +53,7 @@ struct MeetingSpeakerRegistry {
     /// Speakers opened for a voice that doesn't have enough audio yet (see `MeetingSlotSpeakers`).
     private var placeholders: Set<Int> = []
     private var nextID = 1
-    let ownProfile: [[Float]]
+    private(set) var ownProfile: [[Float]]
     /// Highest own-voice score heard this meeting, for the end-of-meeting diagnostics.
     private(set) var bestOwnScore: Float?
     let library: [MeetingVoice]
@@ -96,6 +96,9 @@ struct MeetingSpeakerRegistry {
     }
 
     var hasOwnProfile: Bool { !ownProfile.isEmpty }
+
+    /// The meeting moved to another mic: its own-voice profile from here on.
+    mutating func setOwnProfile(_ profile: [[Float]]) { ownProfile = profile }
 
     /// A speaker for a voice heard too briefly to identify yet; `identify` later gives it the voice
     /// or tells the caller which speaker it really is.
