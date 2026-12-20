@@ -52,44 +52,63 @@ enum MeetingCorrector {
         return fillers(corrected) >= fillers(original)
     }
 
+    /// The words that may change in `text`: unknown words, unless there are too many.
+    @MainActor
+    static func misheard(in text: String, names: [String], terms: [String]) -> [String] {
+        let ignoring = Set((names + terms).flatMap { LLMCleanup.normalizedWords(from: $0) })
+        let words = MisheardWordDetector.find(in: text, ignoring: ignoring).map(\.text)
+        return words.count > maximumMisheard ? [] : words
+    }
+
+    /// One line's fix, or nil when nothing may change or the model's answer went too far.
+    @MainActor
+    static func correctLine(_ text: String, previous: String?, next: String?, names: [String], terms: [String],
+                            client: any LLMClient = LLM.default, model: String = LLM.selectedModel) async -> String? {
+        let misheard = misheard(in: text, names: names, terms: terms)
+        guard !misheard.isEmpty else { return nil }
+        let request = LLMRequest(
+            model: model,
+            prompt: prompt(line: text, misheard: misheard, previous: previous, next: next, names: names, terms: terms),
+            timeout: 60, temperature: 0.0,
+            maxTokens: min(max(50, text.count + 30), 800),
+            stop: ["\n", "</think>"]
+        )
+        let answer: String
+        do { answer = try await client.generate(request) } catch {
+            owLog("[MeetingCorrect] \(model) failed: \(error.localizedDescription)")
+            return nil
+        }
+        let corrected = answer.trimmingCharacters(in: .whitespacesAndNewlines)
+            .trimmingCharacters(in: CharacterSet(charactersIn: "\"'"))
+        guard !corrected.isEmpty, isConservative(original: text, corrected: corrected, misheard: misheard, terms: terms) else {
+            owLog("[MeetingCorrect] kept: \(text.prefix(80)) | model: \(corrected.prefix(80))")
+            return nil
+        }
+        owLog("[MeetingCorrect] \(text) → \(corrected)")
+        return corrected
+    }
+
     /// Corrects `lines` one by one, calling `onCorrected` for each line that changed and
     /// `onProgress` with (done, total). Returns how many lines changed.
     @MainActor
-    static func correct(_ lines: [Line], names: [String], client: any LLMClient = LLM.default,
-                        model: String = LLM.selectedModel,
+    static func correct(_ lines: [Line], names: [String], skipping: Set<UUID> = [],
                         onProgress: (Int, Int) -> Void,
                         onCorrected: (UUID, String) -> Void) async -> Int {
         let terms = GlossaryStore.terms() ?? []
-        let ignoring = Set((names + terms).flatMap { LLMCleanup.normalizedWords(from: $0) })
-        let work = lines.indices.compactMap { index -> (Int, [String])? in
-            let misheard = MisheardWordDetector.find(in: lines[index].text, ignoring: ignoring).map(\.text)
-            return misheard.isEmpty || misheard.count > maximumMisheard ? nil : (index, misheard)
+        let work = lines.indices.filter { index in
+            !skipping.contains(lines[index].id) && !misheard(in: lines[index].text, names: names, terms: terms).isEmpty
         }
         var changed = 0
-        for (done, (index, misheard)) in work.enumerated() {
+        for (done, index) in work.enumerated() {
             if Task.isCancelled { break }
             onProgress(done, work.count)
-            let line = lines[index]
-            let request = LLMRequest(
-                model: model,
-                prompt: prompt(line: line.text, misheard: misheard,
-                               previous: index > 0 ? lines[index - 1].text : nil,
-                               next: index + 1 < lines.count ? lines[index + 1].text : nil,
-                               names: names, terms: terms),
-                timeout: 60, temperature: 0.0,
-                maxTokens: min(max(50, line.text.count + 30), 800),
-                stop: ["\n", "</think>"]
-            )
-            guard let answer = try? await client.generate(request) else { continue }
-            let corrected = answer.trimmingCharacters(in: .whitespacesAndNewlines)
-                .trimmingCharacters(in: CharacterSet(charactersIn: "\"'"))
-            guard !corrected.isEmpty, isConservative(original: line.text, corrected: corrected,
-                                                     misheard: misheard, terms: terms) else {
-                owLog("[MeetingCorrect] kept: \(line.text.prefix(80)) | model: \(corrected.prefix(80))")
-                continue
-            }
-            owLog("[MeetingCorrect] \(line.text) → \(corrected)")
-            onCorrected(line.id, corrected)
+            guard let corrected = await correctLine(
+                lines[index].text,
+                previous: index > 0 ? lines[index - 1].text : nil,
+                next: index + 1 < lines.count ? lines[index + 1].text : nil,
+                names: names, terms: terms
+            ) else { continue }
+            onCorrected(lines[index].id, corrected)
             changed += 1
         }
         onProgress(work.count, work.count)

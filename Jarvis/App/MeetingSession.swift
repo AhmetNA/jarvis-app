@@ -170,6 +170,12 @@ final class MeetingSession {
     /// once when the meeting starts: "Grupes" → GruuPass as each line is written.
     @ObservationIgnored private var soundAlikes: [SoundAlikeCorrector.Entry] = []
     @ObservationIgnored private var spokenTerms: [SoundAlikeCorrector.Entry] = []
+    /// Live word correction: one line at a time, in the order they were written. Lines it has
+    /// looked at are skipped by the pass at the end.
+    @ObservationIgnored private var liveCorrection: Task<Void, Never>?
+    @ObservationIgnored private var liveChecked: Set<UUID> = []
+    @ObservationIgnored private var liveCorrected = 0
+    @ObservationIgnored private var glossaryTerms: [String] = []
     var onEnded: (() -> Void)?
 
     var isActive: Bool { state == .starting || state == .running || state == .paused }
@@ -236,6 +242,7 @@ final class MeetingSession {
     func start() async throws {
         soundAlikes = SoundAlikeCorrector.loadEntries().filter { $0.app == nil }
         spokenTerms = GlossaryStore.spokenEntries()
+        glossaryTerms = GlossaryStore.terms() ?? []
         if let audioURL {
             // Always mixes: Mac sound can be turned on during the meeting.
             audio = try MeetingAudioRecorder(
@@ -568,10 +575,12 @@ final class MeetingSession {
     /// arrives. A line the user edited meanwhile is left alone.
     private func correctWords() async {
         status = nil
+        await liveCorrection?.value
+        liveCorrection = nil
         let sent = lines.map { MeetingCorrector.Line(id: $0.id, text: $0.text) }
         let original = Dictionary(uniqueKeysWithValues: sent.map { ($0.id, $0.text) })
         let names = speakers.compactMap { $0.isMe ? nil : $0.name }
-        let changed = await MeetingCorrector.correct(sent, names: names, onProgress: { [weak self] done, total in
+        let changed = await MeetingCorrector.correct(sent, names: names, skipping: liveChecked, onProgress: { [weak self] done, total in
             self?.correcting = total == 0 || done >= total ? nil : "\(done)/\(total)"
         }) { [weak self] id, text in
             guard let self, let index = self.lines.firstIndex(where: { $0.id == id }),
@@ -579,8 +588,8 @@ final class MeetingSession {
             self.lines[index].text = text
         }
         correcting = nil
-        owLog("[Meeting] Word correction: \(changed) lines changed")
-        if changed > 0 { save() }
+        owLog("[Meeting] Word correction: \(liveCorrected) lines live, \(changed) at the end")
+        if changed + liveCorrected > 0 { save() }
     }
 
     // MARK: - Speakers
@@ -904,6 +913,27 @@ final class MeetingSession {
                                text: soundAlikeFixed(text))
         let index = lines.lastIndex { $0.start <= line.start }.map { $0 + 1 } ?? 0
         lines.insert(line, at: index)
+        if MeetingSettings.correctWords { correctLive(line.id) }
+    }
+
+    /// Queues `id` for the local model, behind the lines before it.
+    private func correctLive(_ id: UUID) {
+        let previous = liveCorrection
+        liveCorrection = Task { [weak self] in
+            await previous?.value
+            guard let self, let index = self.lines.firstIndex(where: { $0.id == id }) else { return }
+            let text = self.lines[index].text
+            let before = index > 0 ? self.lines[index - 1].text : nil
+            let names = self.speakers.compactMap { $0.isMe ? nil : $0.name }
+            let corrected = await MeetingCorrector.correctLine(text, previous: before, next: nil,
+                                                               names: names, terms: self.glossaryTerms)
+            self.liveChecked.insert(id)
+            // The line may have been edited, merged or dropped as an echo meanwhile.
+            guard let corrected, let now = self.lines.firstIndex(where: { $0.id == id }),
+                  self.lines[now].text == text else { return }
+            self.lines[now].text = corrected
+            self.liveCorrected += 1
+        }
     }
 
     /// Names Whisper keeps mangling, fixed the way dictation fixes them.
