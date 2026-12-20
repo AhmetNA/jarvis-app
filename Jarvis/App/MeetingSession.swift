@@ -230,7 +230,11 @@ final class MeetingSession {
     func start() async throws {
         if let audioURL {
             // Always mixes: Mac sound can be turned on during the meeting.
-            audio = try MeetingAudioRecorder(url: audioURL, mixesSystem: true)
+            audio = try MeetingAudioRecorder(
+                url: audioURL,
+                channelsURL: folderURL.appendingPathComponent(MeetingAudioRecorder.channelsFileName),
+                mixesSystem: true
+            )
         }
         let (stream, continuation) = AsyncStream<MeetingWork>.makeStream()
         work = continuation
