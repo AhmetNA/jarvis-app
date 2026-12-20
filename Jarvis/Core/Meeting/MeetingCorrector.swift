@@ -4,6 +4,9 @@ import Foundation
 /// neither Turkish nor English (`MisheardWordDetector`) may change; a line whose answer touches
 /// any other word, or drops a filler, keeps its text. Lines the user edited are never sent.
 enum MeetingCorrector {
+    /// Meetings use the base E2B model, whatever model Jarvis uses otherwise (Ahmet, 20 Dec 2026).
+    static let model = LLMCleanup.defaultModel
+
     /// A line with more unknown words than this is noise, not a few misheard words.
     static let maximumMisheard = 3
 
@@ -63,7 +66,7 @@ enum MeetingCorrector {
     /// One line's fix, or nil when nothing may change or the model's answer went too far.
     @MainActor
     static func correctLine(_ text: String, previous: String?, next: String?, names: [String], terms: [String],
-                            client: any LLMClient = LLM.default, model: String = LLM.selectedModel) async -> String? {
+                            client: any LLMClient = LLM.default, model: String = MeetingCorrector.model) async -> String? {
         let misheard = misheard(in: text, names: names, terms: terms)
         guard !misheard.isEmpty else { return nil }
         let request = LLMRequest(
