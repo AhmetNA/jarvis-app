@@ -56,7 +56,7 @@ final class LLMCleanup: Sendable {
         7. Output ONLY the cleaned transcript, nothing else.
         """
 
-    private static let fillerWords: Set<String> = [
+    static let fillerWords: Set<String> = [
         "şey", "yani", "ee", "ıı", "hani", "um", "uh", "falan", "filan", "vs"
     ]
 
@@ -235,7 +235,7 @@ final class LLMCleanup: Sendable {
         return nil
     }
 
-    private static func normalizedWords(from text: String) -> [String] {
+    static func normalizedWords(from text: String) -> [String] {
         text
             .lowercased()
             .split { !$0.isLetter && !$0.isNumber }
@@ -401,6 +401,20 @@ final class LLMCleanup: Sendable {
             return result
         }
         return normalized(original) == normalized(cleaned)
+    }
+
+    /// `isFaithfulCleanup` with the glossary but no learned corrections (meeting correction).
+    static func isFaithfulCleanup(
+        original: String,
+        cleaned: String,
+        glossaryTerms: [String],
+        misheardWords: Set<String>,
+        isKnownWord: (String) -> Bool
+    ) -> Bool {
+        isFaithfulCleanup(
+            original: original, cleaned: cleaned, glossaryTerms: glossaryTerms, corrections: [],
+            misheardWords: misheardWords, isKnownWord: isKnownWord
+        )
     }
 
     /// `isFaithfulCleanup` without glossary or learned corrections, for tests.

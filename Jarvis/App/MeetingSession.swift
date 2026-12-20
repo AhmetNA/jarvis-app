@@ -122,6 +122,8 @@ final class MeetingSession {
     /// The mic went dead while still listed: AppState moves the meeting to another mic if it can.
     @ObservationIgnored var onMicDead: (() -> Void)?
     private(set) var summary: String?
+    /// "12/66" while the local model is correcting words after the meeting.
+    private(set) var correcting: String?
     private(set) var notes: [MeetingNote] = []
     /// The note "Nota ekle" writes into: the one last added or edited.
     private(set) var lastNoteID: UUID?
@@ -534,6 +536,10 @@ final class MeetingSession {
         owLog("[Meeting] Ended: \(lines.count) lines, \(speakers.count) speakers")
         logDiagnostics()
 
+        if MeetingSettings.correctWords, !lines.isEmpty {
+            await correctWords()
+        }
+
         let summaryMode = MeetingSettings.summaryMode
         if summaryMode != .off, !lines.isEmpty {
             status = "Özet yazılıyor…"
@@ -550,6 +556,25 @@ final class MeetingSession {
             status = nil
         }
         state = .finished
+    }
+
+    /// The local model fixes misheard words; the old text stays on screen until a line's fix
+    /// arrives. A line the user edited meanwhile is left alone.
+    private func correctWords() async {
+        status = nil
+        let sent = lines.map { MeetingCorrector.Line(id: $0.id, text: $0.text) }
+        let original = Dictionary(uniqueKeysWithValues: sent.map { ($0.id, $0.text) })
+        let names = speakers.compactMap { $0.isMe ? nil : $0.name }
+        let changed = await MeetingCorrector.correct(sent, names: names, onProgress: { [weak self] done, total in
+            self?.correcting = total == 0 || done >= total ? nil : "\(done)/\(total)"
+        }) { [weak self] id, text in
+            guard let self, let index = self.lines.firstIndex(where: { $0.id == id }),
+                  self.lines[index].text == original[id] else { return }
+            self.lines[index].text = text
+        }
+        correcting = nil
+        owLog("[Meeting] Word correction: \(changed) lines changed")
+        if changed > 0 { save() }
     }
 
     // MARK: - Speakers

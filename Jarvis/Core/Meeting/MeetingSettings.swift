@@ -60,6 +60,7 @@ enum MeetingSettings {
     static let systemAudioKey = "meetingSystemAudio"
     static let summaryKey = "meetingSummaryMode"
     static let detectCallsKey = "meetingDetectCalls"
+    static let correctWordsKey = "meetingCorrectWords"
 
     static var defaultFolder: URL {
         FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask)[0]
@@ -89,6 +90,11 @@ enum MeetingSettings {
     /// Ask with a notification when a call app starts using the mic.
     static var detectCalls: Bool {
         UserDefaults.standard.object(forKey: detectCallsKey) as? Bool ?? true
+    }
+
+    /// After the meeting, the local model fixes misheard words (`MeetingCorrector`).
+    static var correctWords: Bool {
+        UserDefaults.standard.object(forKey: correctWordsKey) as? Bool ?? true
     }
 
     static var summaryMode: MeetingSummaryMode {

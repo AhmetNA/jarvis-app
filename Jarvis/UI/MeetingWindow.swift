@@ -859,6 +859,11 @@ private struct MeetingTranscriptView: View {
                         }
                         .liquidGlass(in: Circle())
                     }
+                    if let progress = meeting.correcting {
+                        Text("Metin yeniden işleniyor, daha doğru sonuç hazırlanıyor · \(progress)")
+                            .font(Ink.small)
+                            .foregroundStyle(Ink.secondary)
+                    }
                     controlBar
                 }
                 .padding(.bottom, 18)
@@ -1384,6 +1389,7 @@ struct MeetingOptionsView: View {
     @AppStorage(MeetingSettings.saveAudioKey) private var saveAudio = false
     @AppStorage(MeetingSettings.detectCallsKey) private var detectCalls = true
     @AppStorage(MeetingSettings.summaryKey) private var summaryMode = MeetingSummaryMode.off.rawValue
+    @AppStorage(MeetingSettings.correctWordsKey) private var correctWords = true
     @AppStorage(MeetingSettings.folderKey) private var folderPath = ""
 
     var body: some View {
@@ -1413,6 +1419,7 @@ struct MeetingOptionsView: View {
                 Toggle("Ses kaydını da sakla (.m4a)", isOn: $saveAudio)
                 Toggle("Görüşme başlayınca kaydetmeyi sor (Zoom, Meet, Teams…)", isOn: $detectCalls)
             }
+            Toggle("Bitince yanlış duyulan kelimeleri düzelt (yerel model)", isOn: $correctWords)
             Picker("Toplantı özeti", selection: $summaryMode) {
                 ForEach(MeetingSummaryMode.allCases) { mode in
                     Text(mode.title).tag(mode.rawValue)

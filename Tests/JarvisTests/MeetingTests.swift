@@ -356,6 +356,19 @@ final class MeetingTests: XCTestCase {
         XCTAssertEqual(mixer.add([0.2], from: .mic), [Float(0.2) + 0.5])
     }
 
+    @MainActor
+    func testWordCorrectionChangesOnlyMisheardWords() {
+        XCTAssertTrue(MeetingCorrector.isConservative(
+            original: "Sanırsan üç ödak oluyor.", corrected: "Sanırsan üç odak oluyor.", misheard: ["ödak"], terms: []))
+        // Dropping a filler or another word keeps the old line.
+        XCTAssertFalse(MeetingCorrector.isConservative(
+            original: "Yani üç ödak oluyor.", corrected: "Üç odak oluyor.", misheard: ["ödak"], terms: []))
+        XCTAssertFalse(MeetingCorrector.isConservative(
+            original: "Ekran benim Miro ekranı", corrected: "Ekran benim Miro ekranım", misheard: [], terms: []))
+        XCTAssertFalse(MeetingCorrector.isConservative(
+            original: "Üç ödak oluyor.", corrected: "Üç ödak oluyor.", misheard: ["ödak"], terms: []))
+    }
+
     func testCallAppsHoldingTheMic() {
         let users: [MeetingDetector.MicUser] = [
             .init(pid: 10, bundleID: "us.zoom.xos"),
