@@ -166,6 +166,10 @@ final class MeetingSession {
     @ObservationIgnored private var consumer: Task<Void, Never>?
     @ObservationIgnored private var activity: NSObjectProtocol?
     @ObservationIgnored private var speakerModelReady = false
+    /// ses-benzerleri.txt (lines for every app) and sozluk.txt names with a spoken form, read
+    /// once when the meeting starts: "Grupes" → GruuPass as each line is written.
+    @ObservationIgnored private var soundAlikes: [SoundAlikeCorrector.Entry] = []
+    @ObservationIgnored private var spokenTerms: [SoundAlikeCorrector.Entry] = []
     var onEnded: (() -> Void)?
 
     var isActive: Bool { state == .starting || state == .running || state == .paused }
@@ -230,6 +234,8 @@ final class MeetingSession {
     // MARK: - Lifecycle
 
     func start() async throws {
+        soundAlikes = SoundAlikeCorrector.loadEntries().filter { $0.app == nil }
+        spokenTerms = GlossaryStore.spokenEntries()
         if let audioURL {
             // Always mixes: Mac sound can be turned on during the meeting.
             audio = try MeetingAudioRecorder(
@@ -894,9 +900,26 @@ final class MeetingSession {
                     && MeetingEchoMatch.isEcho(line.text, text)
             }
         }
-        let line = MeetingLine(id: UUID(), start: start, end: end, source: source, speakerID: speakerID, text: text)
+        let line = MeetingLine(id: UUID(), start: start, end: end, source: source, speakerID: speakerID,
+                               text: soundAlikeFixed(text))
         let index = lines.lastIndex { $0.start <= line.start }.map { $0 + 1 } ?? 0
         lines.insert(line, at: index)
+    }
+
+    /// Names Whisper keeps mangling, fixed the way dictation fixes them.
+    private func soundAlikeFixed(_ text: String) -> String {
+        var (fixed, applied) = SoundAlikeCorrector.correct(text, entries: soundAlikes, keeping: GlossaryStore.multiWordTerms())
+        let locale = Locale(identifier: "tr_TR")
+        let unknown = Set(MisheardWordDetector.find(in: fixed).map { $0.text.lowercased(with: locale) })
+        if !unknown.isEmpty {
+            let glossary: [(String, String)]
+            (fixed, glossary) = SoundAlikeCorrector.correct(fixed, glossary: spokenTerms) { word in
+                MisheardWordDetector.words(in: word).first.map { unknown.contains($0.lowercased(with: locale)) } ?? false
+            }
+            applied += glossary
+        }
+        for (heard, written) in applied { owLog("[Meeting] Sound-alike \(heard) → \(written)") }
+        return fixed
     }
 
     /// Whisper's usual inventions on noise or silence, and the forbidden artifacts.
