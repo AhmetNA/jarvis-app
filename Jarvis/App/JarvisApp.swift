@@ -34,7 +34,12 @@ private let owLogDateFormatter: DateFormatter = {
 
 /// `swift test` logs elsewhere: its fake sessions ("test transcript", synthetic enrollments)
 /// in the app's log were mistaken for real use while diagnosing wake-word failures.
-private let owLogPath = NSClassFromString("XCTestCase") != nil ? "/tmp/jarvis-tests.log" : "/tmp/jarvis.log"
+/// Dictations and replies are in it, so only this user may read it, one left by an older version too.
+private let owLogPath: String = {
+    let path = NSClassFromString("XCTestCase") != nil ? "/tmp/jarvis-tests.log" : "/tmp/jarvis.log"
+    try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: path)
+    return path
+}()
 
 /// Everything logged while the Mac plays audio (and for 15 s after it stops, so a session's
 /// outcome is kept) also goes here: wake, echo cancellation and voice-profile lines of sessions
@@ -50,7 +55,8 @@ private func owAppend(_ line: String, to path: String) {
         fh.closeFile()
     } else {
         try? FileManager.default.createDirectory(atPath: (path as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
-        FileManager.default.createFile(atPath: path, contents: line.data(using: .utf8))
+        FileManager.default.createFile(atPath: path, contents: line.data(using: .utf8),
+                                       attributes: [.posixPermissions: 0o600])
     }
 }
 
