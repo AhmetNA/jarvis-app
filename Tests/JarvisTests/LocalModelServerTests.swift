@@ -91,6 +91,13 @@ final class LocalModelServerTests: XCTestCase {
         XCTAssertEqual(ours.pid, pid)
     }
 
+    func testOnlyAMissingSetFitServerCountsAsGone() {
+        XCTAssertTrue(SetFitDecider.serverIsGone(URLError(.cannotConnectToHost)))
+        XCTAssertTrue(SetFitDecider.serverIsGone(URLError(.networkConnectionLost)))
+        XCTAssertFalse(SetFitDecider.serverIsGone(URLError(.timedOut)))
+        XCTAssertFalse(SetFitDecider.serverIsGone(URLError(.cancelled)))
+    }
+
     func testEveryServerHasItsOwnPort() {
         let ports = LocalModelServer.allPorts()
         XCTAssertEqual(Set(ports).count, ports.count)

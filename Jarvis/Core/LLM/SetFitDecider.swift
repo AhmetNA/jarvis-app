@@ -102,6 +102,13 @@ final class SetFitDecider {
         preparing = true
         defer { preparing = false }
 
+        // After a reinstall the previous app's server still answers for up to 2 s, then quits
+        // with that app: adopting it left SetFit dead for 4 hours (20 Dec 2026).
+        if let stray = await server.strayPID() {
+            owLog("[Decider] Replacing SetFit server we didn't start (pid \(stray))")
+            await server.replaceStray(stray)
+        }
+
         if await server.health() == nil {
             guard server.isInstalled else {
                 status = "İndirilmemiş — Ayarlar › Modeller'den indirin"
@@ -172,6 +179,23 @@ final class SetFitDecider {
             .joined(separator: ", ")
     }
 
+    /// Nothing listens on the port any more. A timeout is only a slow answer.
+    nonisolated static func serverIsGone(_ error: Error) -> Bool {
+        [.cannotConnectToHost, .networkConnectionLost].contains((error as? URLError)?.code)
+    }
+
+    /// The server quit while the app runs: start it again for the next decision. This one
+    /// takes the caller's fallback.
+    private nonisolated static func recover() {
+        let wasReady = readyFlag.withLock { ready in
+            defer { ready = false }
+            return ready
+        }
+        guard wasReady else { return }
+        owLog("[Decider] SetFit server is gone; starting it again")
+        DispatchQueue.main.async { AppState.shared.applyDecisionEngine() }
+    }
+
     // MARK: - Decisions
 
     /// One decision, or nil when SetFit is off, not ready, or doesn't answer within `timeout`.
@@ -183,7 +207,14 @@ final class SetFitDecider {
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.httpBody = try? JSONSerialization.data(withJSONObject: ["task": task.rawValue, "text": text])
         let started = Date()
-        guard let (data, response) = try? await URLSession.shared.data(for: request),
+        let answer: (Data, URLResponse)?
+        do {
+            answer = try await URLSession.shared.data(for: request)
+        } catch {
+            answer = nil
+            if serverIsGone(error) { recover() }
+        }
+        guard let (data, response) = answer,
               (response as? HTTPURLResponse)?.statusCode == 200,
               let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let label = json["label"] as? String,
