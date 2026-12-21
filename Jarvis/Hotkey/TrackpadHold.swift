@@ -1,7 +1,7 @@
 import AppKit
 
-/// Four fingers resting on the trackpad work like a held Fn key. Recording starts as soon as the
-/// fourth finger lands; a hold shorter than `minHold`, fingers that slide (a system swipe or
+/// Four fingers resting on the trackpad work like a held Fn key. Recording starts once the
+/// fingers have rested for `startDelay`; a hold shorter than `minHold`, fingers that slide (a system swipe or
 /// pinch) or a fifth finger throw the recording away instead of transcribing it.
 ///
 /// The public API only reports touches to our own focused window, so raw contacts come from the
@@ -18,6 +18,9 @@ final class TrackpadHold {
 
     private static let fingerCount = 4
     private static let minHold: Double = 0.30
+    /// Nothing starts before this, so a system swipe doesn't open the microphone: 84% of 1005
+    /// discarded gestures ended within it (16–21 Dec 2026).
+    private static let startDelay: Double = 0.15
     /// Normalized trackpad units (0…1): beyond this a finger is sliding, not resting.
     private static let maxDrift: Float = 0.08
     /// Fewer fingers for this long ends the hold; one contact flickering out must not.
@@ -69,6 +72,7 @@ final class TrackpadHold {
     private var activeDevice: UnsafeMutableRawPointer?
     private var startTime: Double = 0
     private var startPositions: [Int32: (x: Float, y: Float)] = [:]
+    private var began = false
     private var spoiled = false
     private var confirmed = false
     private var fewerSince: Double?
@@ -112,7 +116,7 @@ final class TrackpadHold {
         devices = []
         deviceList = nil
         lock.lock()
-        let wasActive = activeDevice != nil
+        let wasActive = activeDevice != nil && began
         activeDevice = nil
         lock.unlock()
         if wasActive { onEnded?(true) }
@@ -120,7 +124,7 @@ final class TrackpadHold {
 
     // MTTouch is 96 bytes: identifier at 16, state at 20, normalized position (x, y) at 32.
     // States 4 (make touch) and 5 (touching) are fingers on the surface.
-    private func handleFrame(device: UnsafeMutableRawPointer?, touches: UnsafeMutableRawPointer?,
+    func handleFrame(device: UnsafeMutableRawPointer?, touches: UnsafeMutableRawPointer?,
                              count: Int, timestamp: Double) {
         guard let device else { return }
         var fingers: [(id: Int32, x: Float, y: Float)] = []
@@ -143,10 +147,10 @@ final class TrackpadHold {
             activeDevice = device
             startTime = timestamp
             startPositions = Dictionary(uniqueKeysWithValues: fingers.map { ($0.id, ($0.x, $0.y)) })
+            began = false
             spoiled = false
             confirmed = false
             fewerSince = nil
-            DispatchQueue.main.async { self.onBegan?() }
             return
         }
         guard active == device else { return }
@@ -159,6 +163,10 @@ final class TrackpadHold {
 
         if fingers.count >= Self.fingerCount {
             fewerSince = nil
+            if !began, !spoiled, timestamp - startTime >= Self.startDelay {
+                began = true
+                DispatchQueue.main.async { self.onBegan?() }
+            }
             if !confirmed, !spoiled, timestamp - startTime >= Self.minHold {
                 confirmed = true
                 DispatchQueue.main.async { self.onConfirmed?() }
@@ -172,6 +180,7 @@ final class TrackpadHold {
         let held = liftTime - startTime
         let discard = spoiled || !confirmed
         activeDevice = nil
+        guard began else { return }
         owLog("[TrackpadHold] Released after \(Int(held * 1000)) ms\(discard ? (spoiled ? ", moved: discarded" : ", too short: discarded") : "")")
         DispatchQueue.main.async { self.onEnded?(discard) }
     }
