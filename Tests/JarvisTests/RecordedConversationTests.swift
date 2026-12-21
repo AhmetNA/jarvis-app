@@ -29,6 +29,15 @@ final class RecordedConversationTests: XCTestCase {
         ]))
     }
 
+    func testClaudePageAddressNamesTheSession() {
+        let id = "local_b9f6b44f-5da3-4741-98a7-7315870f6491"
+        XCTAssertEqual(RecordedConversation.claudeSessionID(inPageURL: URL(string: "https://claude.ai/epitaxy/\(id)?x=1")), id)
+        for other in ["https://claude.ai/epitaxy", "https://claude.ai/settings", "https://claude.ai/epitaxy/local_", "app://-/index.html"] {
+            XCTAssertNil(RecordedConversation.claudeSessionID(inPageURL: URL(string: other)), other)
+        }
+        XCTAssertNil(RecordedConversation.claudeSessionID(inPageURL: nil))
+    }
+
     func testDuplicateFilesForSameSessionAreNotAmbiguous() {
         XCTAssertEqual(RecordedConversation.uniqueSessionID(title: "Chat", sessions: [
             (id: "a", title: "Chat"), (id: "a", title: "Chat")

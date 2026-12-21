@@ -26,9 +26,14 @@ struct RecordedConversation: @unchecked Sendable {
             return nil
         }
         let agent: AgentApp = app.bundleIdentifier == "com.openai.codex" ? .codex : .claudeCode
-        guard let title = currentTitle(window: window, agent: agent), !title.isEmpty else {
+        guard let page = shownPage(window: window, agent: agent), !page.title.isEmpty else {
             owLog("[Agent] Conversation capture failed: missing window title")
             return nil
+        }
+        let title = page.title
+        // The page's own address names the session, so recurring titles ("Vault turu") are no guess.
+        if let id = page.sessionID {
+            return RecordedConversation(agent: agent, window: window, title: title, sessionID: id)
         }
         let sessions = agent == .codex ? codexSessions() : claudeSessions()
         // A first message has no database row yet. Bind it to the original input,
@@ -40,6 +45,14 @@ struct RecordedConversation: @unchecked Sendable {
         }
         guard let id = uniqueSessionID(title: title, sessions: sessions),
               currentTitle(window: window, agent: agent) == title else {
+            // ChatGPT exposes no chat id, and its own chats are not in the Codex database.
+            // Bind to the composer itself: any navigation ends the lease, nothing is guessed.
+            if agent == .codex, let lease = RecordedDraft(app: app, window: window),
+               currentTitle(window: window, agent: agent) == title {
+                owLog("[Agent] No unique session for \"\(title)\"; bound to its composer")
+                return RecordedConversation(agent: agent, window: window, title: title,
+                                            sessionID: "draft:" + UUID().uuidString, draft: lease)
+            }
             owLog("[Agent] Conversation capture failed: title has no unique session or changed during capture (sessions=\(sessions.count), title=\(title))")
             return nil
         }
@@ -66,8 +79,10 @@ struct RecordedConversation: @unchecked Sendable {
         let root = AXUIElementCreateApplication(app.processIdentifier)
         guard let focusedWindow = Self.element(root, kAXFocusedWindowAttribute),
               CFEqual(focusedWindow, window) else { return false }
-        guard let current = Self.currentTitle(window: window, agent: agent) else { return false }
+        guard let page = Self.shownPage(window: window, agent: agent) else { return false }
+        let current = page.title
         if let draft { return current == title && draft.isCurrent(in: app) }
+        if let id = page.sessionID { return id == sessionID }
         // Auto-generated or user-edited titles can change while transcription is running.
         // Keep the immutable session ID as the identity, rather than rejecting a renamed chat.
         let sessions = agent == .codex ? Self.codexSessions() : Self.claudeSessions()
@@ -78,7 +93,8 @@ struct RecordedConversation: @unchecked Sendable {
     /// once text lands in it, which ends the draft lease; the window and its still
     /// untitled page are what keep the Return in the chat that was just pasted into.
     func isShown(in app: NSRunningApplication) -> Bool {
-        guard draft != nil else { return isCurrent(in: app) }
+        // An existing chat keeps its composer after a paste: its lease must still hold.
+        guard draft != nil, Self.isDraftTitle(title, agent: agent) else { return isCurrent(in: app) }
         let root = AXUIElementCreateApplication(app.processIdentifier)
         guard let focusedWindow = Self.element(root, kAXFocusedWindowAttribute),
               CFEqual(focusedWindow, window) else { return false }
@@ -143,24 +159,45 @@ struct RecordedConversation: @unchecked Sendable {
     }
 
     private static func currentTitle(window: AXUIElement, agent: AgentApp) -> String? {
-        if agent == .codex { return string(window, kAXTitleAttribute) }
-        // A new session page has no session title yet: its document is titled just "Claude".
-        return claudeTitle(window, depth: 24) ?? claudeTitle(window, depth: 24, newSessionPage: true)
+        shownPage(window: window, agent: agent)?.title
     }
 
-    private static func claudeTitle(_ node: AXUIElement, depth: Int, newSessionPage: Bool = false) -> String? {
+    private typealias Page = (title: String, sessionID: String?)
+
+    private static func shownPage(window: AXUIElement, agent: AgentApp) -> Page? {
+        if agent == .codex { return string(window, kAXTitleAttribute).map { ($0, nil) } }
+        // A new session page has no session title yet: its document is titled just "Claude".
+        return claudePage(window, depth: 24) ?? claudePage(window, depth: 24, newSessionPage: true)
+    }
+
+    /// The session a Claude page shows: `https://claude.ai/epitaxy/local_<uuid>`, the
+    /// `sessionId` of its session file. Nil for any other page.
+    static func claudeSessionID(inPageURL url: URL?) -> String? {
+        guard let last = url?.lastPathComponent, last.hasPrefix("local_"),
+              UUID(uuidString: String(last.dropFirst("local_".count))) != nil else { return nil }
+        return last
+    }
+
+    static func claudeSessionID(ofWebArea area: AXUIElement) -> String? {
+        var value: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(area, kAXURLAttribute as CFString, &value) == .success else { return nil }
+        return claudeSessionID(inPageURL: value as? URL)
+    }
+
+    private static func claudePage(_ node: AXUIElement, depth: Int, newSessionPage: Bool = false) -> Page? {
         let suffix = " - Claude Code"
         if string(node, kAXRoleAttribute) == "AXWebArea", let title = string(node, kAXTitleAttribute) {
-            if newSessionPage, title == "Claude" { return title }
+            if newSessionPage, title == "Claude" { return (title, nil) }
             if !newSessionPage, title.hasSuffix(suffix) {
-                return String(title.dropLast(suffix.count)).trimmingCharacters(in: .whitespaces)
+                return (String(title.dropLast(suffix.count)).trimmingCharacters(in: .whitespaces),
+                        claudeSessionID(ofWebArea: node))
             }
         }
         guard depth > 0, string(node, kAXDescriptionAttribute) != "Chat messages" else { return nil }
         var children: CFTypeRef?
         AXUIElementCopyAttributeValue(node, kAXChildrenAttribute as CFString, &children)
         for child in children as? [AXUIElement] ?? [] {
-            if let title = claudeTitle(child, depth: depth - 1, newSessionPage: newSessionPage) { return title }
+            if let page = claudePage(child, depth: depth - 1, newSessionPage: newSessionPage) { return page }
         }
         return nil
     }

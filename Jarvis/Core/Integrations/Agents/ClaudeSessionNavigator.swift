@@ -45,6 +45,15 @@ enum ClaudeSessionNavigator {
         return name.isEmpty ? nil : name
     }
 
+    /// Two sessions may share a title: the page's own session id decides when it has one.
+    private static func isShowing(_ app: NSRunningApplication, id: String, title wanted: String) -> Bool {
+        if id.hasPrefix("local_"),
+           let area = find(in: appElement(app), maxDepth: 16, where: {
+               role($0) == "AXWebArea" && (title($0)?.hasSuffix(titleSuffix) ?? false)
+           }), let shown = RecordedConversation.claudeSessionID(ofWebArea: area) { return shown == id }
+        return !wanted.isEmpty && currentSessionTitle(app) == wanted
+    }
+
     /// Presses the sidebar's "New session" and waits for its empty composer to take focus.
     static func openNewSession(_ app: NSRunningApplication) async -> Bool {
         let before = currentSessionTitle(app)
@@ -90,7 +99,7 @@ enum ClaudeSessionNavigator {
     /// Switches to session `id` through Claude's link; its sidebar row when the link does
     /// nothing (Claude can turn these links off).
     static func openSession(_ app: NSRunningApplication, id: String, title: String) async -> Bool {
-        if !title.isEmpty, currentSessionTitle(app) == title {
+        if isShowing(app, id: id, title: title) {
             if let prompt = promptField(app) { focus(prompt) }
             return true
         }
@@ -100,7 +109,7 @@ enum ClaudeSessionNavigator {
             let deadline = Date().addingTimeInterval(3)
             while Date() < deadline {
                 try? await Task.sleep(nanoseconds: 100_000_000)
-                if currentSessionTitle(app) == title, let prompt = promptField(app) {
+                if isShowing(app, id: id, title: title), let prompt = promptField(app) {
                     focus(prompt)
                     try? await Task.sleep(nanoseconds: 150_000_000)
                     owLog("[Agent] Claude: opened session \"\(title)\" by link")
