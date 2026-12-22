@@ -37,6 +37,22 @@ private final class FakeLLMClient: LLMClient, ChatStreaming, @unchecked Sendable
 final class LLMClientTests: XCTestCase {
     // MARK: - Wire format: the same bodies the call sites built by hand
 
+    /// Ollama writes the answer's fields in the schema's order, which a dictionary shuffles.
+    func testSchemaPropertiesKeepTheRequiredOrder() throws {
+        let request = LLMRequest(model: "m", prompt: "p \"ş\"", timeout: 4, temperature: 0, maxTokens: 40,
+                                 schema: SpotifyRequestParser.ollamaSchema)
+        let body = OllamaClient.generateBody(request)
+        let data = try OllamaClient.bodyData(body)
+        let text = String(decoding: data, as: UTF8.self)
+        let properties = try XCTUnwrap(text.range(of: "\"properties\":")).upperBound
+        let positions = try ["intent", "type", "title", "artist"].map {
+            try XCTUnwrap(text.range(of: "\"\($0)\":{", range: properties..<text.endIndex)).lowerBound
+        }
+        XCTAssertEqual(positions, positions.sorted())
+        let decoded = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? NSDictionary)
+        XCTAssertEqual(decoded, body as NSDictionary)
+    }
+
     func testGenerateBodySendsOnlyWhatIsSet() {
         let body = OllamaClient.generateBody(LLMRequest(model: "m", prompt: "p", timeout: 4, temperature: 0, maxTokens: 40, stop: ["\n"]))
         XCTAssertEqual(body["model"] as? String, "m")

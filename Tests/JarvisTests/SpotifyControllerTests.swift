@@ -23,10 +23,20 @@ final class SpotifyControllerTests: XCTestCase {
         XCTAssertEqual(pick("tarkan", nil, [song("Tarkan", "X")], [artist("Tarkan")]), artist("Tarkan"))
         let cambaz = song("Cambaz", "mor ve ötesi")
         XCTAssertEqual(pick("mor ve ötesi", cambaz, [cambaz], [artist("mor ve ötesi")]), artist("mor ve ötesi"))
+        let waves = song("Heat Waves", "Glass Animals")
+        XCTAssertEqual(pick("heat wave", waves, [waves], [artist("Heat Wave")]), waves)
         // Misheard: nothing has the words, so Spotify's fuzzy pick stands.
         XCTAssertEqual(pick("blayndin layts", lights, [espresso, lights], []), lights)
         XCTAssertEqual(pick("ısırgan", nil, [espresso, song("Isirgan", "Y")], []), song("Isirgan", "Y"))
         XCTAssertNil(pick("x", nil, [], []))
+    }
+
+    func testOnlyAMisheardTitleIsSearchedAgain() {
+        let misheard = SpotifyWebAPI.isMisheardTitle
+        XCTAssertTrue(misheard("blinding layts", song("Blinding Lights", "Some Cover Band")))
+        XCTAssertFalse(misheard("blinding lights", song("Blinding Lights", "The Weeknd")))
+        XCTAssertFalse(misheard("linkin park nam", song("Numb", "Linkin Park")))
+        XCTAssertFalse(misheard("vikınd", artist("The Weeknd")))
     }
 
     func testBestMatchIsReadFromTheSearchResponse() throws {
@@ -39,25 +49,112 @@ final class SpotifyControllerTests: XCTestCase {
         XCTAssertNil(SpotifyWebAPI.bestMatch(in: [:]))
     }
 
-    /// Opt-in: real catalog searches with the app-only token. Plays nothing, never uses the account.
-    func testLiveSearchPicks() async throws {
+    /// Opt-in: what a sentence ends up playing, through the installed parser model and Spotify's
+    /// real search (app-only token). Plays nothing and never uses the account.
+    /// "sentence|artist|title", without a title when the artist itself is asked for.
+    func testLiveSentencesFindTheSong() async throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["JARVIS_LIVE_SPOTIFY_TEST"] == "1", "Live search is opt-in")
-        let cases: [(query: String, expected: String)] = [
-            ("blinding lights", "The Weeknd — Blinding Lights"), ("espresso", "Sabrina Carpenter — Espresso"),
-            ("blinding lights the weeknd", "The Weeknd — Blinding Lights"), ("the weeknd", "artist The Weeknd"),
-            ("tarkan", "artist Tarkan"), ("barış manço", "artist Barış Manço"), ("duman", "artist Duman"),
-            ("mor ve ötesi", "artist mor ve ötesi"), ("bir derdim var", "mor ve ötesi — Bir Derdim Var"),
-            ("coldplay yellow", "Coldplay — Yellow"), ("bohemian rhapsody", "Queen — Bohemian Rhapsody"),
-            ("şımarık", "Tarkan — Şımarık"), ("gülpembe", "Barış Manço — Gülpembe"),
-            ("believer", "Imagine Dragons — Believer"), ("shape of you", "Ed Sheeran — Shape of You"),
-            ("metallica", "artist Metallica"), ("islak islak", "Barış Akarsu — Islak Islak"),
-            ("smells like teen spirit", "Nirvana — Smells Like Teen Spirit"),
-        ]
-        for (query, expected) in cases {
-            let item = try await SpotifyWebAPI.shared.searchTopWithoutAccount(query: query, types: [.track, .artist])
-            let got = item.uri.hasPrefix("spotify:artist:") ? "artist \(item.name)" : "\(item.artist) — \(item.name)"
-            print("LIVE \(got.lowercased().hasPrefix(expected.lowercased()) ? "OK  " : "DIFF") '\(query)' → \(got)")
+        let clean = """
+        blinding lights aç|The Weeknd|Blinding Lights
+        blinding lights spotify da aç|The Weeknd|Blinding Lights
+        Spotify'da The Weeknd Blinding Lights çal|The Weeknd|Blinding Lights
+        espresso aç|Sabrina Carpenter|Espresso
+        Sabrina Carpenter'dan Espresso çal|Sabrina Carpenter|Espresso
+        starboy çalar mısın|The Weeknd|Starboy
+        bir derdim var aç|mor ve ötesi|Bir Derdim Var
+        Mor ve Ötesi Cambaz çal|mor ve ötesi|Cambaz
+        Duman Senden Daha Güzel aç|Duman|Senden Daha Güzel
+        Tarkan'ın Kuzu Kuzu şarkısını aç|Tarkan|Kuzu Kuzu
+        Sezen Aksu Gülümse çal|Sezen Aksu|Gülümse
+        Barış Manço Dağlar Dağlar aç|Barış Manço|Dağlar Dağlar
+        Şebnem Ferah Sil Baştan çal|Şebnem Ferah|Sil Baştan
+        Teoman Paramparça aç|Teoman|Paramparça
+        Manga Dünyanın Sonuna Doğmuşum çal|maNga|Dünyanın Sonuna Doğmuşum
+        Sertab Erener aç|Sertab Erener|
+        Müslüm Gürses Affet aç|Müslüm Gürses|Affet
+        Athena Senden Benden Bizden çal|Athena|Senden Benden Bizden
+        Bad Guy aç|Billie Eilish|bad guy
+        Billie Eilish aç|Billie Eilish|
+        Someone Like You çal|Adele|Someone Like You
+        Adele'den bir şarkı çal|Adele|
+        Radiohead Creep aç|Radiohead|Creep
+        creep aç|Radiohead|Creep
+        Arctic Monkeys Do I Wanna Know çal|Arctic Monkeys|Do I Wanna Know
+        Linkin Park Numb aç|Linkin Park|Numb
+        In the End çal Linkin Park|Linkin Park|In the End
+        Eminem Lose Yourself aç|Eminem|Lose Yourself
+        Daft Punk Get Lucky aç|Daft Punk|Get Lucky
+        Dua Lipa Levitating çal|Dua Lipa|Levitating
+        Harry Styles As It Was aç|Harry Styles|As It Was
+        Motive aç Spotify'da|Motive|
+        Ezhel Geceler çal|Ezhel|Geceler
+        Yüzyüzeyken Konuşuruz Dinle Beni Bi aç|Yüzyüzeyken Konuşuruz|Dinle Beni Bi
+        Dolu Kadehi Ters Tut aç|Dolu Kadehi Ters Tut|
+        Madrigal Seni Dert Etmeler çal|Madrigal|Seni Dert Etmeler
+        blinding lights aç spotify|The Weeknd|Blinding Lights
+        payphone aç|Maroon 5|Payphone
+        all of me aç|John Legend|All of Me
+        heat wave şarkısını aç|Glass Animals|Heat Waves
+        """
+        let misheard = """
+        blayndin layts aç|The Weeknd|Blinding Lights
+        blinding layts çal|The Weeknd|Blinding Lights
+        vikınd blinding lights aç|The Weeknd|Blinding Lights
+        the weekend starboy çal|The Weeknd|Starboy
+        şeyp of yu çal|Ed Sheeran|Shape of You
+        bilivır aç|Imagine Dragons|Believer
+        imacın dragons believer aç|Imagine Dragons|Believer
+        koldpley yellow aç|Coldplay|Yellow
+        bohemyan rapsodi çal|Queen|Bohemian Rhapsody
+        bili ayliş bad guy aç|Billie Eilish|bad guy
+        edel hello çal|Adele|Hello
+        linkin park nam aç|Linkin Park|Numb
+        metalika nothing else matters aç|Metallica|Nothing Else Matters
+        sımels layk tin spirit aç|Nirvana|Smells Like Teen Spirit
+        """
+        let cleanRate = await liveRate("CLEAN", clean)
+        _ = await liveRate("MISHEARD", misheard)
+        XCTAssertGreaterThanOrEqual(cleanRate, 0.95)
+    }
+
+    private func liveRate(_ group: String, _ cases: String) async -> Double {
+        func folded(_ text: String) -> String {
+            SpotifyRequestParser.foldedWords(text).joined(separator: " ").replacingOccurrences(of: "ı", with: "i")
         }
+        let rows = cases.split(separator: "\n").map { $0.components(separatedBy: "|") }
+        var right = 0
+        for row in rows {
+            let parse = await SpotifyRequestParser.queryOllama(transcript: row[0], model: SpotifyRequestParser.parserModel, timeout: 15)
+            var got = "not a search"
+            if case .search(let request)? = SpotifyManager.decide(rules: nil, parse: parse, text: row[0], commandMode: true) {
+                let item = await liveItem(request)
+                let isArtist = item?.uri.hasPrefix("spotify:artist:") == true
+                got = "\(request.kind) → " + (item.map { isArtist ? $0.name : "\($0.artist) — \($0.name)" } ?? "nothing")
+                let ok = row[2].isEmpty
+                    ? isArtist && folded(item?.name ?? "") == folded(row[1])
+                    : !isArtist && folded(item?.artist ?? "") == folded(row[1]) && folded(item?.name ?? "").hasPrefix(folded(row[2]))
+                if ok { right += 1; continue }
+            }
+            print("LIVE \(group) wrong: '\(row[0])' → \(got)")
+        }
+        print("LIVE \(group) \(right)/\(rows.count)")
+        return Double(right) / Double(rows.count)
+    }
+
+    /// The lookups of `SpotifyController.searchAndPlay`, without the account or playback.
+    private func liveItem(_ request: SpotifySearchRequest) async -> SpotifyWebAPI.TrackResult? {
+        func top(_ types: [SpotifyWebAPI.SearchType]) async -> SpotifyWebAPI.TrackResult? {
+            for query in request.searchQueries {
+                if let item = try? await SpotifyWebAPI.shared.searchTopWithoutAccount(query: query, types: types) { return item }
+            }
+            return nil
+        }
+        if request.kind == .artist {
+            let found = await top([.artist])
+            if let found, SpotifyWebAPI.sameName(found.name, request.artist) { return found }
+            return await top([.track, .artist]) ?? found
+        }
+        return await top(request.artist.isEmpty ? [.track, .artist] : [.track])
     }
 
     func testMoodPlaylistPickSkipsRecentAndKeepsExactName() {

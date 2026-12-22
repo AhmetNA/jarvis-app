@@ -35,14 +35,14 @@ struct SpotifySearchRequest: Equatable, Sendable {
 
     /// Queries (for `catalogType`) to try in order until one returns a result. Field
     /// filters (`track:`, `artist:`, `album:`) pin down "Tarkan'ın Şımarık'ı" to that exact
-    /// song instead of whatever ranks first for the loose words. Track searches end with
-    /// the free text; for the other kinds the controller falls back to a track search of
+    /// song instead of whatever ranks first for the loose words. Track searches go on
+    /// with the words as spoken, since a wrong split also gets their order wrong; for the other kinds the controller falls back to a track search of
     /// the free text itself.
     var searchQueries: [String] {
         var queries: [String]
         switch kind {
         case .track where !artist.isEmpty:
-            queries = ["track:\"\(title)\" artist:\"\(artist)\"", "\(artist) \(title)", freeText]
+            queries = ["track:\"\(title)\" artist:\"\(artist)\"", freeText, "\(artist) \(title)"]
         case .track:
             queries = [title, freeText]
         case .artist:
@@ -302,6 +302,9 @@ enum SpotifyRequestParser {
                 owLog("[SpotifyParser] Ollama artist-only split drops \(leftover), using rules: \(parse)")
                 return rules
             }
+            // "creep aç" came back as an artist, and there is one called Creep. Only "X'den bir
+            // şarkı" says artist; a bare name is left to the search (`SpotifyWebAPI.searchTop`).
+            if rules.kind == .freeText, foldedWords(rules.freeText) == artistWords { return .freeText(result.artist) }
         }
         return result
     }
@@ -352,7 +355,9 @@ enum SpotifyRequestParser {
             .filter { !$0.isEmpty }
     }
 
-    private static let ollamaSchema: [String: Any] = [
+    /// `required` is also the order the model writes the fields in (`OllamaClient.bodyData`);
+    /// it must stay the order the parser was trained on.
+    static let ollamaSchema: [String: Any] = [
         "type": "object",
         "properties": [
             "intent": ["type": "string", "enum": OllamaIntent.allCases.map(\.rawValue)],

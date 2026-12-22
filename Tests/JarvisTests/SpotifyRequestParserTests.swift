@@ -85,7 +85,7 @@ final class SpotifyRequestParserTests: XCTestCase {
         let request = SpotifySearchRequest(kind: .track, title: "Şımarık", artist: "Tarkan", freeText: "tarkan şımarık")
         XCTAssertEqual(request.searchQueries, [
             "track:\"Şımarık\" artist:\"Tarkan\"",
-            "Tarkan Şımarık",
+            "tarkan şımarık",
         ])
     }
 

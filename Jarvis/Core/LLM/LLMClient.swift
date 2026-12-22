@@ -108,6 +108,36 @@ struct OllamaClient: LLMClient {
         return body
     }
 
+    /// The body as JSON, with a schema's properties in the order of its `required` list.
+    /// Ollama makes the model write the fields in that order, and a Swift dictionary's own
+    /// order changes on every launch: the Spotify parser, trained on intent, type, title,
+    /// artist, put song names in `artist` whenever that field happened to come first.
+    static func bodyData(_ body: [String: Any]) throws -> Data {
+        guard let schema = body["format"] as? [String: Any] else {
+            return try JSONSerialization.data(withJSONObject: body)
+        }
+        var rest = body
+        rest["format"] = nil
+        var data = try JSONSerialization.data(withJSONObject: rest)
+        data.removeLast()  // "}"
+        data.append(Data(((rest.isEmpty ? "" : ",") + "\"format\":" + (try orderedSchema(schema)) + "}").utf8))
+        return data
+    }
+
+    private static func orderedSchema(_ schema: [String: Any]) throws -> String {
+        func json(_ value: Any) throws -> String {
+            String(decoding: try JSONSerialization.data(withJSONObject: value, options: [.fragmentsAllowed, .sortedKeys]), as: UTF8.self)
+        }
+        return "{" + (try schema.keys.sorted().map { key in
+            guard key == "properties", let properties = schema[key] as? [String: Any] else {
+                return "\(try json(key)):\(try json(schema[key]!))"
+            }
+            let required = (schema["required"] as? [String] ?? []).filter { properties[$0] != nil }
+            let names = required + properties.keys.filter { !required.contains($0) }.sorted()
+            return "\"properties\":{" + (try names.map { "\(try json($0)):\(try json(properties[$0]!))" }).joined(separator: ",") + "}"
+        }).joined(separator: ",") + "}"
+    }
+
     static func chatBody(_ request: LLMChatRequest, stream: Bool) -> [String: Any] {
         [
             "model": request.model,
@@ -195,7 +225,7 @@ struct OllamaClient: LLMClient {
             var request = URLRequest(url: url, timeoutInterval: timeout)
             request.httpMethod = "POST"
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-            request.httpBody = try JSONSerialization.data(withJSONObject: body)
+            request.httpBody = try bodyData(body)
             return request
         }
     }

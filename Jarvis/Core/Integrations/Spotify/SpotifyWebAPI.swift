@@ -1052,13 +1052,25 @@ actor SpotifyWebAPI {
         let tracks = types.contains(.track) ? Self.searchItems(in: json, type: .track) : []
         let artists = types.contains(.artist) ? Self.searchItems(in: json, type: .artist) : []
         let best = Self.bestMatch(in: json)
-        guard let top = Self.pickTop(query: query, best: best, tracks: tracks, artists: artists) else {
+        guard var top = Self.pickTop(query: query, best: best, tracks: tracks, artists: artists) else {
             throw SpotifyAPIError.noResults
+        }
+        var others = tracks
+        // A misheard name ("blinding layts") finds the right title, but often some obscure
+        // cover of it. Searching for that title gives the song everyone means.
+        if Self.isMisheardTitle(query: query, found: top),
+           let again = try? await fetchSearch(query: top.name, types: [.track], token: token, limit: 10, bestMatch: true) {
+            let songs = Self.searchItems(in: again, type: .track)
+            if let known = Self.pickTop(query: top.name, best: Self.bestMatch(in: again), tracks: songs, artists: []),
+               Self.versionsOfTopSong(names: [top.name, known.name]).count == 2 {
+                top = known
+                others = songs
+            }
         }
 
         var picked = top
         if checksLiked, !top.isArtist {
-            let candidates = [top] + tracks.filter { $0.uri != top.uri }
+            let candidates = [top] + others.filter { $0.uri != top.uri }
             let versions = Self.versionsOfTopSong(names: candidates.map(\.name)).map { candidates[$0] }
             if versions.count > 1, let likedIndex = await firstLikedIndex(items: versions, token: token) {
                 picked = versions[likedIndex]
@@ -1078,9 +1090,7 @@ actor SpotifyWebAPI {
     /// Without a best match, an artist named exactly like the query beats the first track.
     static func pickTop(query: String, best: SearchItem?, tracks: [SearchItem], artists: [SearchItem]) -> SearchItem? {
         let wanted = nameWords(query)
-        func hasAllWords(_ item: SearchItem) -> Bool {
-            Set(wanted).isSubset(of: nameWords(item.name + " " + (item.isArtist ? "" : item.artist)))
-        }
+        func hasAllWords(_ item: SearchItem) -> Bool { Self.hasAllWords(wanted, item) }
         let named = artists.filter { nameWords($0.name) == wanted }
         // "mor ve ötesi" came back as one of the band's songs: only the artist was named.
         if let best, !best.isArtist, nameWords(best.artist) == wanted, nameWords(best.name) != wanted,
@@ -1088,6 +1098,18 @@ actor SpotifyWebAPI {
         if let best, hasAllWords(best) { return best }
         let ranked = named + tracks
         return ranked.first(where: hasAllWords) ?? best ?? tracks.first ?? artists.first
+    }
+
+    /// Word starts count, so "heat wave" still finds "Heat Waves".
+    private static func hasAllWords(_ wanted: [String], _ item: SearchItem) -> Bool {
+        let words = nameWords(item.name + " " + (item.isArtist ? "" : item.artist))
+        return wanted.allSatisfy { word in words.contains { $0.hasPrefix(word) } }
+    }
+
+    /// The song found lacks some of the words said, and its artist wasn't one of them.
+    static func isMisheardTitle(query: String, found: SearchItem) -> Bool {
+        let wanted = nameWords(query)
+        return !found.isArtist && !hasAllWords(wanted, found) && Set(wanted).isDisjoint(with: nameWords(found.artist))
     }
 
     /// Whether two names are the same apart from case, accents, punctuation and Turkish ı/i.
