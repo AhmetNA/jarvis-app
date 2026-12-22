@@ -255,9 +255,11 @@ enum SpotifyRequestParser {
             owLog("[SpotifyParser] Playlist without playlist evidence, searching as a track: \(parse)")
             kind = .track
         }
-        // "Barış Manço çalsana" came back with the same name as both title and artist.
+        // "Barış Manço çalsana" and "blinding lights aç" both came back with the same name as
+        // title and artist: that says nothing about which one it is, so the search decides.
         if (kind == .track || kind == .album), !artist.isEmpty, foldedWords(title) == foldedWords(artist) {
-            kind = .artist
+            guard isGrounded(title, in: transcript) else { return rules }
+            return .freeText(title)
         }
 
         // "Mor ve Ötesi Bir Derdim Var" came back as title "Mor ve ötesi Bir Derdim Var",

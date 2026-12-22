@@ -250,13 +250,18 @@ actor SpotifyWebAPI {
         case track, artist, album, playlist
     }
 
-    private struct SearchItem {
+    struct SearchItem: Equatable {
         let id: String
         let uri: String
         let name: String
         let artist: String
         let albumURI: String?
         let trackCount: Int?
+
+        var isArtist: Bool { uri.hasPrefix("spotify:artist:") }
+        var result: TrackResult {
+            TrackResult(uri: uri, name: name, artist: artist, albumURI: albumURI, trackCount: trackCount)
+        }
     }
 
     // MARK: - OAuth configuration
@@ -313,14 +318,15 @@ actor SpotifyWebAPI {
 
     // MARK: - Public API — Search
 
-    /// Searches for a track and returns the best result. Throws `SpotifyAPIError` with a
-    /// user-presentable reason only when NO path could produce a result at all (see the
-    /// type-level doc comment for the fallback chain).
-    func searchTopTrack(query: String) async throws -> TrackResult {
+    /// What Spotify's own search box would put first for `query` among `types` (tracks, or
+    /// tracks and artists; see `isArtist` on the URI for which one came back). Throws
+    /// `SpotifyAPIError` with a user-presentable reason only when NO path could produce a
+    /// result at all (see the type-level doc comment for the fallback chain).
+    func searchTop(query: String, types: [SearchType] = [.track]) async throws -> TrackResult {
         // 1. Preferred path: user's own token, search + Liked Songs prioritization.
         if let userToken = await validUserAccessToken() {
             do {
-                return try await searchWithLikedPriority(query: query, token: userToken)
+                return try await searchTop(query: query, types: types, token: userToken, checksLiked: true)
             } catch SpotifyAPIError.noResults {
                 // A genuinely empty result isn't going to become non-empty by retrying
                 // with a different (less-privileged) token — surface it directly instead
@@ -334,11 +340,14 @@ actor SpotifyWebAPI {
             }
         }
 
-        // 2. Fallback: app-only client-credentials token, plain top result (no liked info).
-        let ccToken = try await validClientCredentialsToken()
-        let items = try await performSearch(query: query, type: .track, token: ccToken, limit: 1)
-        guard let first = items.first else { throw SpotifyAPIError.noResults }
-        return TrackResult(uri: first.uri, name: first.name, artist: first.artist, albumURI: first.albumURI)
+        // 2. Fallback: app-only client-credentials token (no liked info).
+        return try await searchTopWithoutAccount(query: query, types: types)
+    }
+
+    /// `searchTop` with the app-only token: never touches the user's account.
+    func searchTopWithoutAccount(query: String, types: [SearchType]) async throws -> TrackResult {
+        let token = try await validClientCredentialsToken()
+        return try await searchTop(query: query, types: types, token: token, checksLiked: false)
     }
 
     /// Fetches a fresh app token purely to validate stored client ID/Secret (used by the
@@ -349,7 +358,7 @@ actor SpotifyWebAPI {
 
     /// Searches one catalog type (`artist`, `album`, `playlist`) and returns the top
     /// result, as a `TrackResult` whose `artist` holds the subtitle (album artist or
-    /// playlist owner; empty for artists). Tracks use `searchTopTrack` instead, which
+    /// playlist owner; empty for artists). Songs use `searchTop` instead, which
     /// also prefers the user's Liked Songs.
     func searchTopItem(query: String, type: SearchType) async throws -> TrackResult {
         let token: String
@@ -1035,36 +1044,75 @@ actor SpotifyWebAPI {
 
     // MARK: - Search + Liked Songs prioritization
 
-    /// Searches with the user's token (top 10 candidates) and plays Spotify's top result,
-    /// or a version of that same song the user has in Liked Songs — e.g. a saved studio
-    /// version over an unsaved live/remaster that happens to rank first. A liked song with
-    /// another title never replaces the top result: Spotify pads the list with songs the
-    /// user listens to ("blinding lights" once played a liked "Espresso"). If the
-    /// Liked-Songs check fails for any reason, the top result plays.
-    private func searchWithLikedPriority(query: String, token: String) async throws -> TrackResult {
-        let items = try await performSearch(query: query, type: .track, token: token, limit: 10)
-        guard let first = items.first else { throw SpotifyAPIError.noResults }
-
-        var picked = first
-        let versions = Self.versionsOfTopSong(names: items.map(\.name)).map { items[$0] }
-        if versions.count > 1, let likedIndex = await firstLikedIndex(items: versions, token: token) {
-            picked = versions[likedIndex]
+    /// One search for all `types`, asking Spotify for its single best match across them.
+    /// A song may then be swapped for a version of that same song the user has in Liked
+    /// Songs. If the Liked-Songs check fails for any reason, Spotify's pick plays.
+    private func searchTop(query: String, types: [SearchType], token: String, checksLiked: Bool) async throws -> TrackResult {
+        let json = try await fetchSearch(query: query, types: types, token: token, limit: 10, bestMatch: true)
+        let tracks = types.contains(.track) ? Self.searchItems(in: json, type: .track) : []
+        let artists = types.contains(.artist) ? Self.searchItems(in: json, type: .artist) : []
+        let best = Self.bestMatch(in: json)
+        guard let top = Self.pickTop(query: query, best: best, tracks: tracks, artists: artists) else {
+            throw SpotifyAPIError.noResults
         }
-        owLog("[SpotifySearch] '\(query)' top: \(first.artist) — \(first.name) | picked: \(picked.artist) — \(picked.name) (\(versions.count) of \(items.count) same song)")
-        return TrackResult(uri: picked.uri, name: picked.name, artist: picked.artist, albumURI: picked.albumURI)
+
+        var picked = top
+        if checksLiked, !top.isArtist {
+            let candidates = [top] + tracks.filter { $0.uri != top.uri }
+            let versions = Self.versionsOfTopSong(names: candidates.map(\.name)).map { candidates[$0] }
+            if versions.count > 1, let likedIndex = await firstLikedIndex(items: versions, token: token) {
+                picked = versions[likedIndex]
+            }
+        }
+        func label(_ item: SearchItem?) -> String {
+            guard let item else { return "none" }
+            return item.isArtist ? "\(item.name) (artist)" : "\(item.artist) — \(item.name)"
+        }
+        owLog("[SpotifySearch] '\(query)' best match: \(label(best)) | first track: \(label(tracks.first)) | picked: \(label(picked))")
+        return picked.result
     }
 
-    /// Indices of the results whose title is the top result's, ignoring version suffixes
-    /// ("- Live", "(Remastered)", "[Deluxe]"). Always includes the top result itself.
-    static func versionsOfTopSong(names: [String]) -> [Int] {
-        func title(_ name: String) -> [String] {
-            let cuts = [" - ", "(", "["].compactMap { name.range(of: $0)?.lowerBound }
-            let base = SpotifyRequestParser.foldedWords(String(name[..<(cuts.min() ?? name.endIndex)]))
-            return base.isEmpty ? SpotifyRequestParser.foldedWords(name) : base
+    /// Spotify's best match, unless it leaves out words the user said while another result
+    /// has them all: search is personalized, and "blinding lights" once came back with
+    /// "Espresso". When no result has every word (a misheard name) Spotify's pick stands.
+    /// Without a best match, an artist named exactly like the query beats the first track.
+    static func pickTop(query: String, best: SearchItem?, tracks: [SearchItem], artists: [SearchItem]) -> SearchItem? {
+        let wanted = nameWords(query)
+        func hasAllWords(_ item: SearchItem) -> Bool {
+            Set(wanted).isSubset(of: nameWords(item.name + " " + (item.isArtist ? "" : item.artist)))
         }
-        guard let first = names.first else { return [] }
-        let wanted = title(first)
-        return names.indices.filter { $0 == 0 || (!wanted.isEmpty && title(names[$0]) == wanted) }
+        let named = artists.filter { nameWords($0.name) == wanted }
+        // "mor ve ötesi" came back as one of the band's songs: only the artist was named.
+        if let best, !best.isArtist, nameWords(best.artist) == wanted, nameWords(best.name) != wanted,
+           let band = named.first { return band }
+        if let best, hasAllWords(best) { return best }
+        let ranked = named + tracks
+        return ranked.first(where: hasAllWords) ?? best ?? tracks.first ?? artists.first
+    }
+
+    /// Whether two names are the same apart from case, accents, punctuation and Turkish ı/i.
+    static func sameName(_ a: String, _ b: String) -> Bool { nameWords(a) == nameWords(b) }
+
+    private static func nameWords(_ text: String) -> [String] {
+        SpotifyRequestParser.foldedWords(text).map { $0.replacingOccurrences(of: "ı", with: "i") }
+    }
+
+    /// Indices of the results that are the top result's song, ignoring version suffixes
+    /// ("- Live", "(Remastered)", "[Deluxe]"). Always includes the top result itself; when
+    /// that is the plain song, a live or remix version doesn't count.
+    static func versionsOfTopSong(names: [String]) -> [Int] {
+        func split(_ name: String) -> (title: [String], plain: Bool) {
+            let cuts = [" - ", "(", "["].compactMap { name.range(of: $0)?.lowerBound }
+            let full = nameWords(name)
+            let base = nameWords(String(name[..<(cuts.min() ?? name.endIndex)]))
+            return base.isEmpty ? (full, true) : (base, base == full)
+        }
+        guard let first = names.first.map(split) else { return [] }
+        return names.indices.filter { index in
+            if index == 0 { return true }
+            let other = split(names[index])
+            return !first.title.isEmpty && other.title == first.title && (other.plain || !first.plain)
+        }
     }
 
     /// Returns the index of the first (highest-ranked) item the user has saved to Liked
@@ -1095,13 +1143,21 @@ actor SpotifyWebAPI {
     }
 
     private func performSearch(query: String, type: SearchType, token: String, limit: Int) async throws -> [SearchItem] {
+        let json = try await fetchSearch(query: query, types: [type], token: token, limit: limit)
+        let items = Self.searchItems(in: json, type: type)
+        guard !items.isEmpty else { throw SpotifyAPIError.noResults }
+        return items
+    }
+
+    private func fetchSearch(query: String, types: [SearchType], token: String, limit: Int, bestMatch: Bool = false) async throws -> [String: Any] {
         var components = URLComponents(string: "https://api.spotify.com/v1/search")!
         components.queryItems = [
             URLQueryItem(name: "q", value: query),
-            URLQueryItem(name: "type", value: type.rawValue),
+            URLQueryItem(name: "type", value: types.map(\.rawValue).joined(separator: ",")),
             URLQueryItem(name: "limit", value: String(limit)),
             URLQueryItem(name: "market", value: "TR")
         ]
+        if bestMatch { components.queryItems?.append(URLQueryItem(name: "best_match", value: "true")) }
         guard let url = components.url else {
             throw SpotifyAPIError.unexpected("invalid search URL")
         }
@@ -1134,31 +1190,33 @@ actor SpotifyWebAPI {
             throw SpotifyAPIError.unexpected("search HTTP \(http.statusCode)")
         }
 
-        guard
-            let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-            let resultsObj = json["\(type.rawValue)s"] as? [String: Any],
-            let rawItems = resultsObj["items"] as? [Any]
-        else {
+        guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
             throw SpotifyAPIError.noResults
         }
+        return json
+    }
 
+    static func bestMatch(in json: [String: Any]) -> SearchItem? {
+        ((json["best_match"] as? [String: Any])?["items"] as? [Any])?.lazy.compactMap(searchItem).first
+    }
+
+    static func searchItems(in json: [String: Any], type: SearchType) -> [SearchItem] {
         // `[Any]`, not `[[String: Any]]`: playlist results can contain JSON nulls.
-        let items: [SearchItem] = rawItems.compactMap { raw in
-            guard let item = raw as? [String: Any],
-                  let id = item["id"] as? String,
-                  let uri = item["uri"] as? String,
-                  let name = item["name"] as? String else { return nil }
-            let artists = item["artists"] as? [[String: Any]]
-            let owner = (item["owner"] as? [String: Any])?["display_name"] as? String
-            let subtitle = (artists?.first?["name"] as? String) ?? owner ?? ""
-            let albumURI = (item["album"] as? [String: Any])?["uri"] as? String
-            let tracks = (item["tracks"] ?? item["items"]) as? [String: Any]
-            return SearchItem(id: id, uri: uri, name: name, artist: subtitle, albumURI: albumURI,
-                              trackCount: tracks?["total"] as? Int)
-        }
+        ((json["\(type.rawValue)s"] as? [String: Any])?["items"] as? [Any])?.compactMap(searchItem) ?? []
+    }
 
-        guard !items.isEmpty else { throw SpotifyAPIError.noResults }
-        return items
+    private static func searchItem(_ raw: Any) -> SearchItem? {
+        guard let item = raw as? [String: Any],
+              let id = item["id"] as? String,
+              let uri = item["uri"] as? String,
+              let name = item["name"] as? String else { return nil }
+        let artists = item["artists"] as? [[String: Any]]
+        let owner = (item["owner"] as? [String: Any])?["display_name"] as? String
+        let subtitle = (artists?.first?["name"] as? String) ?? owner ?? ""
+        let albumURI = (item["album"] as? [String: Any])?["uri"] as? String
+        let tracks = (item["tracks"] ?? item["items"]) as? [String: Any]
+        return SearchItem(id: id, uri: uri, name: name, artist: subtitle, albumURI: albumURI,
+                          trackCount: tracks?["total"] as? Int)
     }
 
     // MARK: - Client-credentials token acquisition (app-level, no user context)
@@ -1228,7 +1286,7 @@ actor SpotifyWebAPI {
     /// needed — or nil if the user isn't connected, or the refresh fails for any reason
     /// (including a rejected/revoked refresh token, in which case the stored refresh
     /// token is cleared so Settings shows "yeniden bağlan"). Never throws: this is the
-    /// entry point `searchTopTrack` uses to decide whether to even attempt the user path,
+    /// entry point `searchTop` uses to decide whether to even attempt the user path,
     /// and a failure here should silently mean "fall back to client credentials".
     private func validUserAccessToken() async -> String? {
         if let cached = cachedUserToken, cached.expiresAt > Date() {

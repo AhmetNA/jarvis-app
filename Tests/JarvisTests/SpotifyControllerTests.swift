@@ -4,29 +4,62 @@ import XCTest
 /// Only input-validation paths are exercised: each returns before any Web API request or
 /// AppleScript runs, so these tests never touch the real Spotify app or account.
 final class SpotifyControllerTests: XCTestCase {
-    func testCatalogLookupsOverlapWithoutPlaybackSideEffects() async {
-        let artistStarted = expectation(description: "artist read started")
-        let trackStarted = expectation(description: "track read started")
-        let results = await SpotifyController.searchCandidates(artist: {
-            artistStarted.fulfill()
-            await self.fulfillment(of: [trackStarted], timeout: 2)
-            return .init(uri: "spotify:artist:abc", name: "Artist", artist: "")
-        }, track: {
-            trackStarted.fulfill()
-            await self.fulfillment(of: [artistStarted], timeout: 2)
-            return .init(uri: "spotify:track:def", name: "Track", artist: "Artist")
-        })
-        XCTAssertEqual(results.artist?.name, "Artist")
-        XCTAssertEqual(results.track?.name, "Track")
+    private func song(_ name: String, _ artist: String) -> SpotifyWebAPI.SearchItem {
+        .init(id: name, uri: "spotify:track:\(name)", name: name, artist: artist, albumURI: nil, trackCount: nil)
+    }
+    private func artist(_ name: String) -> SpotifyWebAPI.SearchItem {
+        .init(id: name, uri: "spotify:artist:\(name)", name: name, artist: "", albumURI: nil, trackCount: nil)
     }
 
-    func testMissingArtistDoesNotDiscardTrackResult() async {
-        let results = await SpotifyController.searchCandidates(artist: { nil }, track: {
-            .init(uri: "spotify:track:def", name: "Track", artist: "Artist")
-        })
-        XCTAssertNil(results.artist)
-        XCTAssertEqual(results.track?.name, "Track")
+    func testTopResultIsTheBestMatchUnlessItMissesWhatWasSaid() {
+        let lights = song("Blinding Lights", "The Weeknd"), espresso = song("Espresso", "Sabrina Carpenter")
+        let pick = SpotifyWebAPI.pickTop
+        XCTAssertEqual(pick("blinding lights", lights, [lights], [artist("The Weeknd")]), lights)
+        XCTAssertEqual(pick("blinding lights", espresso, [espresso, lights], [artist("The Weeknd")]), lights)
+        XCTAssertEqual(pick("blinding lights the weeknd", nil, [espresso, lights], []), lights)
+        // A song that shares its name with some artist, and an artist with a song of their name.
+        XCTAssertEqual(pick("espresso", espresso, [espresso], [artist("Espresso")]), espresso)
+        XCTAssertEqual(pick("tarkan", artist("Tarkan"), [song("Tarkan", "X")], [artist("Tarkan")]), artist("Tarkan"))
+        XCTAssertEqual(pick("tarkan", nil, [song("Tarkan", "X")], [artist("Tarkan")]), artist("Tarkan"))
+        let cambaz = song("Cambaz", "mor ve ötesi")
+        XCTAssertEqual(pick("mor ve ötesi", cambaz, [cambaz], [artist("mor ve ötesi")]), artist("mor ve ötesi"))
+        // Misheard: nothing has the words, so Spotify's fuzzy pick stands.
+        XCTAssertEqual(pick("blayndin layts", lights, [espresso, lights], []), lights)
+        XCTAssertEqual(pick("ısırgan", nil, [espresso, song("Isirgan", "Y")], []), song("Isirgan", "Y"))
+        XCTAssertNil(pick("x", nil, [], []))
     }
+
+    func testBestMatchIsReadFromTheSearchResponse() throws {
+        let json = try XCTUnwrap(JSONSerialization.jsonObject(with: Data("""
+        {"best_match":{"items":[{"type":"artist","id":"1","uri":"spotify:artist:1","name":"Tarkan"}]},
+         "tracks":{"items":[null,{"id":"2","uri":"spotify:track:2","name":"Kuzu Kuzu","artists":[{"name":"Tarkan"}]}]}}
+        """.utf8)) as? [String: Any])
+        XCTAssertEqual(SpotifyWebAPI.bestMatch(in: json)?.isArtist, true)
+        XCTAssertEqual(SpotifyWebAPI.searchItems(in: json, type: .track).map(\.name), ["Kuzu Kuzu"])
+        XCTAssertNil(SpotifyWebAPI.bestMatch(in: [:]))
+    }
+
+    /// Opt-in: real catalog searches with the app-only token. Plays nothing, never uses the account.
+    func testLiveSearchPicks() async throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["JARVIS_LIVE_SPOTIFY_TEST"] == "1", "Live search is opt-in")
+        let cases: [(query: String, expected: String)] = [
+            ("blinding lights", "The Weeknd — Blinding Lights"), ("espresso", "Sabrina Carpenter — Espresso"),
+            ("blinding lights the weeknd", "The Weeknd — Blinding Lights"), ("the weeknd", "artist The Weeknd"),
+            ("tarkan", "artist Tarkan"), ("barış manço", "artist Barış Manço"), ("duman", "artist Duman"),
+            ("mor ve ötesi", "artist mor ve ötesi"), ("bir derdim var", "mor ve ötesi — Bir Derdim Var"),
+            ("coldplay yellow", "Coldplay — Yellow"), ("bohemian rhapsody", "Queen — Bohemian Rhapsody"),
+            ("şımarık", "Tarkan — Şımarık"), ("gülpembe", "Barış Manço — Gülpembe"),
+            ("believer", "Imagine Dragons — Believer"), ("shape of you", "Ed Sheeran — Shape of You"),
+            ("metallica", "artist Metallica"), ("islak islak", "Barış Akarsu — Islak Islak"),
+            ("smells like teen spirit", "Nirvana — Smells Like Teen Spirit"),
+        ]
+        for (query, expected) in cases {
+            let item = try await SpotifyWebAPI.shared.searchTopWithoutAccount(query: query, types: [.track, .artist])
+            let got = item.uri.hasPrefix("spotify:artist:") ? "artist \(item.name)" : "\(item.artist) — \(item.name)"
+            print("LIVE \(got.lowercased().hasPrefix(expected.lowercased()) ? "OK  " : "DIFF") '\(query)' → \(got)")
+        }
+    }
+
     func testMoodPlaylistPickSkipsRecentAndKeepsExactName() {
         let lists = (1...4).map { SpotifyWebAPI.TrackResult(uri: "spotify:playlist:p\($0)", name: "Sakin \($0)", artist: "") }
         for _ in 0..<50 {
@@ -46,6 +79,7 @@ final class SpotifyControllerTests: XCTestCase {
         let versions = SpotifyWebAPI.versionsOfTopSong
         XCTAssertEqual(versions(["Blinding Lights", "Espresso", "Save Your Tears"]), [0])
         XCTAssertEqual(versions(["Blinding Lights - Live", "Espresso", "Blinding Lights", "Blinding Lights (Remix)"]), [0, 2, 3])
+        XCTAssertEqual(versions(["Blinding Lights", "Blinding Lights (Remix)", "blinding lights"]), [0, 2])
         XCTAssertEqual(versions(["(I Can't Get No) Satisfaction", "[Intro]", "Espresso"]), [0])
         XCTAssertEqual(versions(["???", "!!!"]), [0])
         XCTAssertEqual(versions([]), [])

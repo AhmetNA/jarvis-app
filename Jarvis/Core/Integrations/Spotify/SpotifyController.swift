@@ -388,32 +388,31 @@ final class SpotifyController: @unchecked Sendable {
             return await playLikedSongs()
         }
 
-        // "Spotify'da Tarkan çal": the words alone can't say whether "Tarkan" is an artist
-        // or a song. If Spotify has an artist with exactly that name, play the artist.
-        var prefetchedTrack: SpotifyWebAPI.TrackResult?
-        if request.kind == .freeText {
-            // These are read-only catalog lookups. Preserve exact-artist precedence, but
-            // don't make every song search wait for the artist lookup first.
-            let candidates = await Self.searchCandidates(
-                artist: { try? await SpotifyWebAPI.shared.searchTopItem(query: request.freeText, type: .artist) },
-                track: { await self.firstSearchHit(queries: queries, type: .track) }
-            )
-            prefetchedTrack = candidates.track
-            if let artist = candidates.artist,
-               SpotifyRequestParser.foldedWords(artist.name) == SpotifyRequestParser.foldedWords(request.freeText) {
-                owLog("[SpotifyController] '\(request.freeText)' is an artist name → artist context")
-                let result = await playContext(artist, type: .artist)
-                if result.succeeded { return result }
-            }
-        }
-
+        // "Spotify'da Tarkan çal", "blinding lights aç": the words alone can't say whether a
+        // bare name is an artist or a song, and the model guesses wrong. Spotify decides.
         var type = request.catalogType
-        var item = request.kind == .freeText ? prefetchedTrack
-            : type == .playlist ? await variedPlaylistHit(queries: queries, title: request.title)
-            : await firstSearchHit(queries: queries, type: type)
+        var item: SpotifyWebAPI.TrackResult?
+        switch request.kind {
+        case .playlist:
+            item = await variedPlaylistHit(queries: queries, title: request.title)
+        case .artist:
+            item = await firstSearchHit(queries: queries, type: .artist)
+            // The artist search always finds someone: "blinding lights" gives The Weeknd.
+            if let found = item, !SpotifyWebAPI.sameName(found.name, request.artist) {
+                owLog("[SpotifyController] '\(request.artist)' isn't the artist \(found.name) → song or artist")
+                item = await firstSearchHit(queries: queries, type: .track, orArtist: true) ?? found
+            }
+        case .track, .freeText:
+            item = await firstSearchHit(queries: queries, type: .track, orArtist: request.artist.isEmpty)
+        case .album:
+            item = await firstSearchHit(queries: queries, type: .album)
+        }
         if item == nil, type != .track, !request.freeText.isEmpty {
             type = .track
             item = await firstSearchHit(queries: [request.freeText], type: .track)
+        }
+        if let item, type == .track || type == .artist {
+            type = item.uri.hasPrefix("spotify:artist:") ? .artist : .track
         }
 
         guard let item else {
@@ -438,15 +437,6 @@ final class SpotifyController: @unchecked Sendable {
             item.uri,
             message: "\(result.message). " + L("Spotify'da açıldı: ", "Opened in Spotify: ") + Self.label(for: item)
         )
-    }
-
-    static func searchCandidates(
-        artist: @Sendable () async -> SpotifyWebAPI.TrackResult?,
-        track: @Sendable () async -> SpotifyWebAPI.TrackResult?
-    ) async -> (artist: SpotifyWebAPI.TrackResult?, track: SpotifyWebAPI.TrackResult?) {
-        async let artistResult = artist()
-        async let trackResult = track()
-        return await (artistResult, trackResult)
     }
 
     /// "Sakin bir şeyler aç" searches the playlist catalog for "sakin". Spotify's first hit
@@ -494,13 +484,14 @@ final class SpotifyController: @unchecked Sendable {
 
     /// First result across `queries`. Stops early on errors other than "no results":
     /// credentials or network problems won't be fixed by a different query string.
-    private func firstSearchHit(queries: [String], type: SpotifyWebAPI.SearchType) async -> SpotifyWebAPI.TrackResult? {
+    /// `orArtist`: a song search may also answer with an artist, whichever Spotify ranks first.
+    private func firstSearchHit(queries: [String], type: SpotifyWebAPI.SearchType, orArtist: Bool = false) async -> SpotifyWebAPI.TrackResult? {
         let started = Date()
         defer { owLog(String(format: "[SpotifyLatency] %@ lookup %.0f ms", type.rawValue, Date().timeIntervalSince(started) * 1000)) }
         for query in queries {
             do {
                 let item = type == .track
-                    ? try await SpotifyWebAPI.shared.searchTopTrack(query: query)
+                    ? try await SpotifyWebAPI.shared.searchTop(query: query, types: orArtist ? [.track, .artist] : [.track])
                     : try await SpotifyWebAPI.shared.searchTopItem(query: query, type: type)
                 owLog("[SpotifyController] \(type.rawValue) '\(query)' → \(Self.label(for: item))")
                 return item

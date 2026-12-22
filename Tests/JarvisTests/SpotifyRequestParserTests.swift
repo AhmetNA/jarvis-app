@@ -171,13 +171,12 @@ final class SpotifyRequestParserTests: XCTestCase {
         XCTAssertEqual(SpotifyRequestParser.cleanOllamaName("Guns N' Roses"), "Guns N Roses")
     }
 
-    func testSameTitleAndArtistBecomesArtist() {
+    func testSameTitleAndArtistLeavesTheChoiceToSearch() {
         let text = "Spotify'da Barış Manço çalsana"
         let rules = SpotifyRequestParser.requestFromRules(text.lowercased())
         let parse = SpotifyRequestParser.OllamaParse(intent: .search, kind: .track, title: "Barış Manço", artist: "Barış Manço")
         let request = SpotifyRequestParser.request(from: parse, transcript: text, rules: rules)
-        XCTAssertEqual(request.kind, .artist)
-        XCTAssertEqual(request.artist, "Barış Manço")
+        XCTAssertEqual(request, .freeText("Barış Manço"))
     }
 
     func testCollectionNounAsPlaylistTitleFallsBackToRules() {
