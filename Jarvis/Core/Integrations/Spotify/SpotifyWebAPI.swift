@@ -1035,21 +1035,36 @@ actor SpotifyWebAPI {
 
     // MARK: - Search + Liked Songs prioritization
 
-    /// Searches with the user's token (top 10 candidates) and, among those, plays whichever
-    /// one is highest-ranked AND in the user's Liked Songs — e.g. preferring a saved studio
-    /// version over an unsaved live/remaster that happens to rank first. Falls back to the
-    /// plain top result if none of the candidates are liked, or if the Liked-Songs check
-    /// itself fails for any reason (best-effort layer, never blocks the search).
+    /// Searches with the user's token (top 10 candidates) and plays Spotify's top result,
+    /// or a version of that same song the user has in Liked Songs — e.g. a saved studio
+    /// version over an unsaved live/remaster that happens to rank first. A liked song with
+    /// another title never replaces the top result: Spotify pads the list with songs the
+    /// user listens to ("blinding lights" once played a liked "Espresso"). If the
+    /// Liked-Songs check fails for any reason, the top result plays.
     private func searchWithLikedPriority(query: String, token: String) async throws -> TrackResult {
         let items = try await performSearch(query: query, type: .track, token: token, limit: 10)
         guard let first = items.first else { throw SpotifyAPIError.noResults }
 
-        if items.count > 1, let likedIndex = await firstLikedIndex(items: items, token: token) {
-            let liked = items[likedIndex]
-            return TrackResult(uri: liked.uri, name: liked.name, artist: liked.artist, albumURI: liked.albumURI)
+        var picked = first
+        let versions = Self.versionsOfTopSong(names: items.map(\.name)).map { items[$0] }
+        if versions.count > 1, let likedIndex = await firstLikedIndex(items: versions, token: token) {
+            picked = versions[likedIndex]
         }
+        owLog("[SpotifySearch] '\(query)' top: \(first.artist) — \(first.name) | picked: \(picked.artist) — \(picked.name) (\(versions.count) of \(items.count) same song)")
+        return TrackResult(uri: picked.uri, name: picked.name, artist: picked.artist, albumURI: picked.albumURI)
+    }
 
-        return TrackResult(uri: first.uri, name: first.name, artist: first.artist, albumURI: first.albumURI)
+    /// Indices of the results whose title is the top result's, ignoring version suffixes
+    /// ("- Live", "(Remastered)", "[Deluxe]"). Always includes the top result itself.
+    static func versionsOfTopSong(names: [String]) -> [Int] {
+        func title(_ name: String) -> [String] {
+            let cuts = [" - ", "(", "["].compactMap { name.range(of: $0)?.lowerBound }
+            let base = SpotifyRequestParser.foldedWords(String(name[..<(cuts.min() ?? name.endIndex)]))
+            return base.isEmpty ? SpotifyRequestParser.foldedWords(name) : base
+        }
+        guard let first = names.first else { return [] }
+        let wanted = title(first)
+        return names.indices.filter { $0 == 0 || (!wanted.isEmpty && title(names[$0]) == wanted) }
     }
 
     /// Returns the index of the first (highest-ranked) item the user has saved to Liked

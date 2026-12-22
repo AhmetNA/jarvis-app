@@ -42,6 +42,15 @@ final class SpotifyControllerTests: XCTestCase {
         XCTAssertNil(SpotifyController.pickPlaylist([], title: "sakin", recent: []))
     }
 
+    func testLikedSongOnlyReplacesAnotherVersionOfTheTopResult() {
+        let versions = SpotifyWebAPI.versionsOfTopSong
+        XCTAssertEqual(versions(["Blinding Lights", "Espresso", "Save Your Tears"]), [0])
+        XCTAssertEqual(versions(["Blinding Lights - Live", "Espresso", "Blinding Lights", "Blinding Lights (Remix)"]), [0, 2, 3])
+        XCTAssertEqual(versions(["(I Can't Get No) Satisfaction", "[Intro]", "Espresso"]), [0])
+        XCTAssertEqual(versions(["???", "!!!"]), [0])
+        XCTAssertEqual(versions([]), [])
+    }
+
     func testRememberedPlaylistsKeepNewestFive() {
         var recent: [String] = []
         for i in 1...7 { recent = SpotifyController.rememberedPlaylists(adding: "p\(i)", to: recent) }
