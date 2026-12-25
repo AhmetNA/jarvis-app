@@ -56,9 +56,9 @@ final class EnglishMediaCommandTests: XCTestCase {
             ("Play my workout playlist", SpotifySearchRequest(kind: .playlist, title: "workout", artist: "", freeText: "workout")),
         ]
         for (text, request) in cases { XCTAssertEqual(intent(text), .search(request), text) }
-        // A "by" inside a title: the whole name stays the last query tried.
+        // A "by" inside a title: the whole name is tried right after the split one.
         guard case .search(let stand)? = intent("Play Stand by Me on Spotify") else { return XCTFail() }
-        XCTAssertEqual(stand.searchQueries.last, "stand by me")
+        XCTAssertEqual(stand.searchQueries.dropFirst().first, "stand by me")
     }
 
     func testProseAndVideoStayOut() {
