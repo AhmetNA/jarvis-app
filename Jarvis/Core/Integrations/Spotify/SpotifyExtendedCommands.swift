@@ -220,9 +220,17 @@ extension SpotifyManager {
 
     private static func transferTarget(_ t: String) -> SpotifyDeviceKind? {
         let object = #"(?:müziği|şarkıyı|çalanı|çalan\s+şarkıyı|spotify'ı|spotifyı|spotify)"#
-        let targets = #"(telefon|iphone|hoparlör|bilgisayar|mac|televizyon|tv|tablet|ipad)\p{L}*"#
-        guard let groups = match(lead + object + #"\s+(?:bu\s+)?"# + targets + #"(?:'?\p{L}*)?\s+(?:geçir|aktar|taşı|al|ver|gönder)"# + tail, t)
-                ?? match(lead + object + #"\s+"# + targets + #"(?:'?\p{L}*)?\s+(?:çal|çalsın|devam\s+et)"# + tail, t),
+        let kind = #"(?:bu )?(telefon|iphone|hoparlör|bilgisayar|mac|televizyon|tv|tablet|ipad)"#
+        let device = kind + #"(?:['’]?\p{L}+)?"#
+        // Device-first forms name a destination, never a source such as "telefondan".
+        let destination = kind + #"['’]?(?:[ıiuü]?m)?[yn]?[aeıiuü]"#
+        let move = #"(?:geçir|aktar|taşı|al|ver|gönder)"#
+        // Keep the device even when Whisper hears "bilgisayara" as "bilgisayarı".
+        let forms = [object + " " + device + " " + move,
+                     destination + " " + move + " " + object,
+                     destination + " " + object + " " + move,
+                     object + " " + device + #" (?:çal|çalsın|devam et)"#]
+        guard let groups = forms.lazy.compactMap({ match(lead + $0 + tail, t) }).first,
               let stem = groups[0] else { return nil }
         switch stem {
         case "telefon", "iphone": return .phone

@@ -254,6 +254,7 @@ extension AppState {
         targetSpeakerAppendOfferActive = false
         retainedConfirmationCandidate = nil
         retainedConfirmationText = nil
+        retainedDictationStart = nil
         retainedConfirmationPasteContext = nil
         retainedConfirmationTargetApp = nil
         retainedConfirmationMic = .mac
@@ -264,6 +265,7 @@ extension AppState {
     func retainConfirmation(
         candidate: TargetSpeakerConfirmationCandidate,
         text: String,
+        dictationStart: Date? = nil,
         pasteContext: PasteContext?,
         targetApp: NSRunningApplication?,
         mic: TargetSpeakerMic = .mac
@@ -276,6 +278,7 @@ extension AppState {
         owLog("[TargetSpeaker] retainConfirmation stored candidate with \(candidate.samples.count) samples and text length \(text.count)")
         retainedConfirmationCandidate = candidate
         retainedConfirmationText = text
+        retainedDictationStart = dictationStart
         retainedConfirmationPasteContext = pasteContext
         retainedConfirmationTargetApp = targetApp
         retainedConfirmationMic = mic
@@ -295,6 +298,7 @@ extension AppState {
         }
 
         let pasteContext = retainedConfirmationPasteContext
+        let dictationStart = retainedDictationStart
         let targetApp = retainedConfirmationTargetApp
         let mic = retainedConfirmationMic
         confirmationOperationID &+= 1
@@ -326,6 +330,9 @@ extension AppState {
             Task { @MainActor in
                 guard let self, self.confirmationOperationID == operationID else { return }
                 owLog("[TargetSpeaker] Confirmed candidate paste outcome: \(outcome)")
+                if !self.confirmationPasteCompleted {
+                    self.dictationUsage.record(textToPaste, outcome: outcome, startedAt: dictationStart)
+                }
                 self.confirmationPasteOutcome = outcome
                 self.confirmationPasteCompleted = true
                 self.finishConfirmationOperationIfReady(operationID: operationID)

@@ -80,6 +80,19 @@ final class SoundAlikeCorrectorTests: XCTestCase {
         XCTAssertEqual(SoundAlikeCorrector.correct("kodekse sor, Kodeksi aç", entries: inSafari).0, "Codex'e sor, Codex'i aç")
     }
 
+    func testMediaSearchKeepsNamesUnlessPronunciationIsExact() {
+        let entries = [SoundAlikeCorrector.Entry(canonical: "Qwen", spoken: "kuven", variants: [])]
+        func fix(_ text: String) -> String {
+            SoundAlikeCorrector.correct(text, glossary: entries) { _ in true }.0
+        }
+        for text in ["Youtube'dan Bayan Nevel Kusen Beşiktaş maçı özeti aç.",
+                     "Spotify'da Kusen çal", "Kusen şarkısını aç", "Kusen videosunu aç"] {
+            XCTAssertEqual(fix(text), text)
+        }
+        XCTAssertEqual(fix("YouTube'da Kuven ara"), "YouTube'da Qwen ara")
+        XCTAssertEqual(fix("Kusen modelini dene"), "Qwen modelini dene")
+    }
+
     func testGlossaryNamesOnlyForUnknownWords() {
         let glossary = [
             SoundAlikeCorrector.Entry(canonical: "ChatGPT", spoken: "çetcipiti", variants: []),

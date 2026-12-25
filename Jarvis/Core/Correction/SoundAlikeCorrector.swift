@@ -129,10 +129,18 @@ enum SoundAlikeCorrector {
     /// however close it sounds. One word at a time; "kılod" → Claude, "githaba" → GitHub'a.
     static func correct(_ text: String, glossary entries: [Entry], isUnknown: (String) -> Bool) -> (String, [(String, String)]) {
         guard !entries.isEmpty else { return (text, []) }
+        // Names in a search are often unknown words. Keep exact glossary pronunciations
+        // but don't turn a team, channel or artist into a similar-sounding technical term.
+        let mediaQuery = text.lowercased(with: Locale(identifier: "tr_TR")).range(
+            of: #"\b(?:youtube|spotify|şarkı|video|maç|albüm|müzik|müziğ)[’'\p{L}]*\b.*\b(?:aç|açar|açabilir|çal|çalar|ara|bul|oynat|başlat|dinle)\b"#,
+            options: .regularExpression) != nil
+        let names = mediaQuery ? entries.map { entry in
+            Entry(canonical: entry.canonical, spoken: nil, variants: entry.variants + [entry.spoken].compactMap { $0 })
+        } : entries
         var applied: [(String, String)] = []
         let words = text.split(separator: " ", omittingEmptySubsequences: false).map { word -> String in
             let word = String(word)
-            guard isUnknown(word), let fixed = replacement(for: word, entries: entries) else { return word }
+            guard isUnknown(word), let fixed = replacement(for: word, entries: names) else { return word }
             applied.append((word, fixed))
             return fixed
         }

@@ -8,7 +8,7 @@ echo "==> Cleaning old build artifacts and processes..."
 pkill -9 -x Jarvis 2>/dev/null || true
 rm -rf build
 
-# One-time move from the app's old name (OpenWhisper): data folder, logs, settings.
+# Import the data folder, logs and settings from a legacy installation into Jarvis.
 # Keychain items move inside the app on first launch (KeychainMigration).
 OLD_SUPPORT="$HOME/Library/Application Support/OpenWhisper"
 NEW_SUPPORT="$HOME/Library/Application Support/Jarvis"
@@ -26,7 +26,7 @@ if [ -d "$HOME/Library/Logs/OpenWhisper" ] && [ ! -e "$HOME/Library/Logs/Jarvis"
     mv "$HOME/Library/Logs/OpenWhisper" "$HOME/Library/Logs/Jarvis"
 fi
 if defaults read com.openwhisper.app >/dev/null 2>&1 && ! defaults read com.jarvis.app >/dev/null 2>&1; then
-    echo "==> Copying settings from com.openwhisper.app to com.jarvis.app..."
+    echo "==> Importing existing settings into Jarvis..."
     defaults export com.openwhisper.app - | defaults import com.jarvis.app -
 fi
 

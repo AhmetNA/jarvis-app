@@ -80,6 +80,8 @@ enum BrowserController {
             return await perform(.youtubeHome)
         case .youtubeMore:
             return YouTubeList.more()
+        case .youtubeClarify:
+            return YouTubeList.askWhich
         case .youtubeTitle(let title):
             if let status = await YouTubeList.playTitle(title) { return status }
             return await perform(.search(.youtube, title))

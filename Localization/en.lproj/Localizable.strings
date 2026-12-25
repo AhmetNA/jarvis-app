@@ -27,7 +27,7 @@
 "“Yüz elli lira” → “150 TL”. Sayı, tarih, saat ve iletişim bilgilerini biçimlendirir." = "“Yüz elli lira” → “150 TL”. Formats numbers, dates, times and contact details.";
 "“Ha ha ha” gibi gülmeleri “asdfghjk” gibi rastgele harflere çevirir." = "Turns laughter like “Ha ha ha” into random letters like “asdfghjk”.";
 "Türkçe sayı ve tarih biçimlendirme (Damga)" = "Turkish number and date formatting (Damga)";
-"Gülmeyi random'a çevir" = "Turn laughter into random letters";
+"Gülmeyi rastgele harflere çevir" = "Turn laughter into random letters";
 "Türkçe seçildiğinde çalışır." = "Works when Turkish is selected.";
 "Ses işleme" = "Audio processing";
 "Sesi işlemeden kullan" = "Use raw audio";
@@ -425,6 +425,58 @@
 "Metni kopyala" = "Copy text";
 "Kopyalandı" = "Copied";
 
+/* Menu and settings */
+"Dikte" = "Dictation";
+"Asistan" = "Assistant";
+"Sistem" = "System";
+"Ses girişi" = "Audio input";
+"Dil ve başlangıç" = "Language and startup";
+"Metin temizleme" = "Text cleanup";
+"Biçimlendirme" = "Formatting";
+"Ses profilleri" = "Voice profiles";
+"API anahtarları" = "API keys";
+"Toplantılar" = "Meetings";
+"Toplantı" = "Meeting";
+"Toplantı modu" = "Meeting mode";
+"Tanınan sesler" = "Recognized voices";
+"Toplantı penceresini aç" = "Open the meetings window";
+"Toplantı başlat" = "Start a meeting";
+"Toplantı başlıyor…" = "Starting meeting…";
+"Toplantı kaydediliyor" = "Recording meeting";
+"Duraklatıldı" = "Paused";
+"Kaydediliyor" = "Recording";
+"Aç" = "Open";
+"Fn çalışmıyor" = "Fn is unavailable";
+"Erişilebilirlik izni gerekli" = "Accessibility permission required";
+"İzin ver" = "Grant access";
+"Kayıt klasörü" = "Recording folder";
+"Değiştir…" = "Change…";
+"Ses kaydını da sakla (.m4a)" = "Keep the audio recording (.m4a)";
+"Görüşme başlayınca kaydetmeyi sor (Zoom, Meet, Teams…)" = "Ask to record when a call starts (Zoom, Meet, Teams…)";
+"Toplantı özeti" = "Meeting summary";
+"Toplantıda isim verdiğin kişiler burada görünür ve sonraki toplantılarda sesinden tanınır." = "People you name in a meeting appear here. Jarvis recognizes their voices in future meetings.";
+"Unut" = "Forget";
+"Önizleme hazırlanıyor…" = "Preparing preview…";
+"Görüşme uygulamaları" = "Call apps";
+"Görüşme uygulamaları ve tarayıcılar" = "Call apps and browsers";
+"Tüm Mac sesi" = "All Mac audio";
+"Yerel model" = "Local model";
+"Otomatik algıla" = "Auto-detect";
+
+/* Daily dictation usage */
+"Bugün" = "Today";
+"Tahmini kazanç" = "Est. time saved";
+"%lld kelime" = "%lld words";
+"Dikte sayısı" = "Dictations";
+"Dikte süresi" = "Dictation time";
+"Klavyeyle tahmini süre" = "Est. typing time";
+"Yazma hızı" = "Typing speed";
+"%lld kelime/dk" = "%lld wpm";
+"Ayrıntıları göster" = "Show details";
+"Ayrıntıları gizle" = "Hide details";
+"Yalnızca yapıştırılan dikteler sayılır. Tahmini yazma süresinden kayıt ve işleme süresi düşülür." = "Only pasted dictations count. Recording and processing time are subtracted from estimated typing time.";
+"1 kelime" = "1 word";
+
 /* Updates and model downloads */
 "Güncelle" = "Update";
 "Ollama kurulu değil ya da çalışmıyor." = "Ollama is not installed or not running.";
@@ -446,5 +498,6 @@
 "İndirilemedi: %@" = "Couldn't download: %@";
 "Ollama çalışmıyor." = "Ollama is not running.";
 "İndirilmemiş — Ayarlar › Modeller'den indirin" = "Not downloaded — download it in Settings › Models";
+"Kayıt başlatma" = "Starting a recording";
 "Trackpad'de 4 parmakla basılı tut" = "Hold four fingers on the trackpad";
 "Dört parmağı trackpad'de tuttuğunuz sürece kaydeder, kaldırınca yazar; Fn'yi basılı tutmak gibi." = "Records while four fingers rest on the trackpad and types it when you lift them, like holding Fn.";

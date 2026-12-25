@@ -11,7 +11,9 @@ import os
 @MainActor
 final class AppState {
 
-    static let shared = AppState()
+    static let shared = AppState(usageDefaults: .standard)
+
+    let dictationUsage: DictationUsage
 
     let recordingHistoryStore = RecordingHistoryStore()
     var savedRecordings: [SavedRecording] = []
@@ -521,6 +523,7 @@ final class AppState {
     /// or tap; no rejected/overlap audio is substituted into this path.
     var retainedConfirmationCandidate: TargetSpeakerConfirmationCandidate?
     var retainedConfirmationText: String?
+    var retainedDictationStart: Date?
     var retainedConfirmationPasteContext: PasteContext?
     var retainedConfirmationTargetApp: NSRunningApplication?
     var confirmationOperationID: UInt64 = 0
@@ -695,9 +698,6 @@ final class AppState {
     @ObservationIgnored var lastOwnVoiceCheck: TimeInterval = 0
     /// The profile the gate scores against: the session mic's own.
     @ObservationIgnored var ownVoiceProfile: TargetSpeakerProfile?
-    /// External mic: the gate only logs where it would have stopped, until those logs show it
-    /// doesn't take the user's own voice for someone else's.
-    @ObservationIgnored var ownVoiceGateLogsOnly = false
     /// A wake over media that pauses nothing until the user's voice confirms it. See `WakeProbation`.
     @ObservationIgnored var wakeProbation: WakeProbation?
     @ObservationIgnored var wakeProbationCheckInFlight = false
@@ -800,8 +800,10 @@ final class AppState {
         targetSpeakerModel: TargetSpeakerModelProvider = FluidAudioTargetSpeakerModel(),
         transcriptionService: WhisperTranscriptionService? = nil,
         textInjector: TextInjecting? = nil,
-        targetSpeakerDiarization: TargetSpeakerDiarizationService = FluidAudioTargetSpeakerDiarizationService()
+        targetSpeakerDiarization: TargetSpeakerDiarizationService = FluidAudioTargetSpeakerDiarizationService(),
+        usageDefaults: UserDefaults? = nil
     ) {
+        dictationUsage = DictationUsage(defaults: usageDefaults)
         if let textInjector {
             self.textInjector = textInjector
         }

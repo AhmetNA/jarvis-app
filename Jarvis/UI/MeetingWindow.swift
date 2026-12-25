@@ -41,8 +41,8 @@ final class MeetingWindowController: NSObject, NSWindowDelegate {
 
 // MARK: - Look
 
-/// Calm, flat colors and type for the meeting window, in light and dark.
-private enum Ink {
+/// Shared colors and type for meetings, settings and the menu panel.
+enum Ink {
     static let backgroundNS = dynamic(light: 0xFAFAF8, dark: 0x242424)
     static let background = Color(nsColor: backgroundNS)
     static let sidebar = Color(nsColor: dynamic(light: 0xF1F1EE, dark: 0x1C1C1C))

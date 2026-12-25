@@ -37,7 +37,7 @@ rows, same, qwen_ms, audio_s = [], 0, 0.0, 0.0
 for caf in sorted(RECORDINGS.glob("*.caf"), key=lambda p: p.stat().st_mtime):
     if ".partial" in caf.name or not caf.with_suffix(".log").exists():
         continue
-    match = re.search(r"\[(?:Jarvis|OpenWhisper)\] Raw: (.+)", caf.with_suffix(".log").read_text(encoding="utf-8", errors="replace"))
+    match = re.search(r"\[[A-Za-z]+\] Raw: (.+)", caf.with_suffix(".log").read_text(encoding="utf-8", errors="replace"))
     if not match:
         continue
     whisper = match.group(1).strip()

@@ -38,6 +38,131 @@ final class TargetSpeakerFilterTests: XCTestCase {
         ))
     }
 
+    func testOneOutlierCannotAuthorizeWakeOrDictation() async throws {
+        let profile = try TargetSpeakerProfile(
+            modelIdentifier: FluidAudioTargetSpeakerModel.identifier,
+            embeddings: [vector(withCosine: 0.1), unitVector(), vector(withCosine: 0.2)]
+        )
+        let samples = Array(repeating: Float(0.2), count: 32_000)
+        let filter = TargetSpeakerFilter(model: MockTargetSpeakerModel(embedding: unitVector(), frameCount: 8))
+        let wake = try await filter.wakeSpeakerScore(samples: samples, profile: profile)
+        XCTAssertEqual(wake, 0.2, accuracy: 0.0001)
+        let result = await filter.filter(samples: samples, profile: profile, enabled: true)
+        XCTAssertEqual(result.decision, .rejected)
+        XCTAssertEqual(result.acceptedSampleCount, 0)
+    }
+
+    func testTwoMatchingReferencesSupportAConditionEvenWithOtherPostures() throws {
+        for scores: [Float] in [[0.6, 0.6], [0.1, 0.6, 0.2, 0.7], [0.7, 0.6, 0.1, 0.2]] {
+            let profile = try TargetSpeakerProfile(
+                modelIdentifier: FluidAudioTargetSpeakerModel.identifier,
+                embeddings: scores.map { vector(withCosine: $0) }
+            )
+            XCTAssertEqual(TargetSpeakerFilter.profileSimilarity(unitVector(), profile: profile), 0.6, accuracy: 0.0001)
+        }
+    }
+
+    func testCommandMasksHandoffAndReturnWithoutSpreadingOverlappingWindows() async throws {
+        let samples = Array(repeating: Float(0.2), count: 48_000)
+        // 1.5 s windows starting at 0, 0.5, 1.0 and 1.5 s.
+        let model = MockTargetSpeakerModel(
+            embeddings: [unitVector(), vector(withCosine: 0), vector(withCosine: 0), unitVector()], frameCount: 12)
+        let result = await TargetSpeakerFilter(model: model).filter(
+            samples: samples, profile: try makeProfile(), enabled: true, overPlayback: true, mic: .mac, verifyCommand: true)
+        XCTAssertEqual(result.decision, .partial)
+        XCTAssertEqual(result.acceptedSampleRanges, [.init(start: 0, end: 16_000), .init(start: 32_000, end: 48_000)])
+        XCTAssertTrue(result.samples[16_000..<32_000].allSatisfy { $0 == 0 })
+        XCTAssertEqual(result.samples[8_000], 0.2)
+        XCTAssertEqual(result.samples[40_000], 0.2)
+        XCTAssertEqual(model.windowLengths, Array(repeating: 24_000, count: 4))
+        XCTAssertFalse(result.acceptedAllVoice)
+    }
+
+    func testWeakMatchesNeedMajorityWithinTheirOwnSpeechRun() async throws {
+        for (scores, expected): ([Float], TargetSpeakerFilterDecision) in [
+            ([0.45, 0.46, 0.48, 0.49], .rejected),
+            ([0.45, 0.48, 0.48, 0.49], .partial),
+            ([0.45, 0.46, 0.48, 0.54], .partial)
+        ] {
+            let model = MockTargetSpeakerModel(embeddings: scores.map { vector(withCosine: $0) }, frameCount: 12)
+            let result = await TargetSpeakerFilter(model: model).filter(
+                samples: Array(repeating: 0.2, count: 48_000), profile: try makeProfile(), enabled: true,
+                verifyCommand: true, tuning: .defaultValue)
+            XCTAssertEqual(result.decision, expected)
+            if expected == .rejected { XCTAssertEqual(result.acceptedSampleCount, 0) }
+            if scores.last == 0.54 { XCTAssertEqual(result.acceptedSampleCount, 16_000) }
+        }
+    }
+
+    /// Window scores of real sessions, 23–24 Dec 2026: two commands of the user's and a song.
+    @MainActor func testCommandThresholdFollowsTheWakeEvidence() async throws {
+        func decision(_ scores: [Float], verified: Bool, unheard: Bool = false, playback: Bool = false) async throws -> TargetSpeakerFilterDecision {
+            let session = RecordingTranscriptionSession(id: 1, targetApp: nil, targetSpeakerEnabled: true, targetSpeakerProfile: try makeProfile())
+            session.trigger = .wakeWord
+            session.wakeSpeakerVerified = verified
+            session.wakeWordUnheard = unheard
+            let model = MockTargetSpeakerModel(embeddings: scores.map { vector(withCosine: $0) }, frameCount: 12)
+            return await TargetSpeakerFilter(model: model).filter(
+                samples: Array(repeating: 0.2, count: 48_000), profile: try makeProfile(), enabled: true, overPlayback: playback,
+                verifyCommand: true, commandThreshold: session.commandSpeakerThreshold, tuning: .defaultValue).decision
+        }
+        let muzigiBaslat = try await decision([0.325, 0.337, 0.337, 0.337], verified: true, unheard: true)
+        XCTAssertEqual(muzigiBaslat, .accepted)
+        let slowSarkilar = try await decision([0.479, 0.471, 0.501, 0.470], verified: false, playback: true)
+        XCTAssertEqual(slowSarkilar, .accepted)
+        let song = try await decision([0.129, 0.304, 0.277, 0.323], verified: true, unheard: true, playback: true)
+        XCTAssertEqual(song, .rejected)
+        let unverified = try await decision([0.45, 0.45, 0.45, 0.45], verified: false, unheard: true, playback: true)
+        XCTAssertEqual(unverified, .rejected)
+    }
+
+    func testSpokenStopCannotReuseAnEarlierOwnersVoice() async throws {
+        let states = [true, true, true, false, true, true, true, false]
+        let samples = Array(repeating: Float(0.2), count: 4096 * states.count)
+        let model = MockTargetSpeakerModel(embedding: vector(withCosine: 0.41), frameStates: states)
+        let match = try await TargetSpeakerFilter(model: model).speakerCheck(
+            samples: samples, profile: try makeProfile(), mic: .mac, playback: false, base: 0.40, lastSpeechOnly: true)
+        XCTAssertEqual(match?.matches, false)
+        XCTAssertEqual(model.windowLengths, [24_000])
+    }
+
+    func testCommandScoresShortRunsSeparatelyAcrossBriefSilence() async throws {
+        let states = [true, true, true, false, true, true, true]
+        let samples = Array(repeating: Float(0.2), count: 4096 * states.count)
+        let model = MockTargetSpeakerModel(embeddings: [unitVector(), vector(withCosine: 0)], frameStates: states)
+        let result = await TargetSpeakerFilter(model: model).filter(
+            samples: samples, profile: try makeProfile(), enabled: true, mic: .buds, verifyCommand: true)
+        XCTAssertEqual(result.decision, .partial)
+        XCTAssertFalse(result.shortBypass)
+        XCTAssertEqual(result.acceptedSampleCount, 3 * 4096)
+        XCTAssertTrue(result.samples.dropFirst(3 * 4096).allSatisfy { $0 == 0 })
+        XCTAssertEqual(model.windowLengths, [24_000, 24_000])
+    }
+
+    func testLowContrastCommandNeedsConfirmationAtSameSimilarity() async throws {
+        let states = [false] + Array(repeating: true, count: 6)
+        for (noise, decision): (Float, TargetSpeakerFilterDecision) in [(0.001, .accepted), (0.1, .singleSpeakerUncertain)] {
+            let model = MockTargetSpeakerModel(embedding: vector(withCosine: 0.48), frameStates: states)
+            let samples = Array(repeating: noise, count: 4096) + Array(repeating: Float(0.2), count: 24_000)
+            let result = await TargetSpeakerFilter(model: model).filter(
+                samples: samples, profile: try makeProfile(), enabled: true, mic: .external, verifyCommand: true, tuning: .defaultValue)
+            XCTAssertEqual(result.decision, decision)
+        }
+    }
+
+    func testLiveSpeakerCheckSkipsSilenceAndUsesNetSpeechDuration() async throws {
+        let samples = Array(repeating: Float(0.2), count: 24_000)
+        let profile = try makeProfile()
+        for n in [0, 2, 6] {
+            let states = (0..<6).map { $0 < n }
+            let model = MockTargetSpeakerModel(embedding: vector(withCosine: 0.41), frameStates: states)
+            let match = try await TargetSpeakerFilter(model: model).speakerCheck(
+                samples: samples, profile: profile, mic: .mac, playback: false, base: 0.40)
+            XCTAssertEqual(match?.matches, n == 0 ? nil : n == 6)
+            XCTAssertEqual(model.windowLengths.count, n == 0 ? 0 : 1)
+        }
+    }
+
     func testCosineThresholdAllowsModeratePitchVariation() async throws {
         let samples = Array(repeating: Float(0.25), count: 32_000)
         let profile = try makeProfile(embedding: unitVector())
@@ -492,7 +617,7 @@ final class TargetSpeakerFilterTests: XCTestCase {
         XCTAssertEqual(defaultTuning.uncertainSimilarityFloor, 0.40, accuracy: 0.0001)
         XCTAssertEqual(defaultTuning.uncertainContinuityThreshold, 0.47, accuracy: 0.0001)
         XCTAssertEqual(defaultTuning.minRecordingCoherence, 0.47, accuracy: 0.0001)
-        XCTAssertEqual(defaultTuning.minCrossRecordingSimilarity, 0.0, accuracy: 0.0001)
+        XCTAssertEqual(defaultTuning.minCrossRecordingSimilarity, 0.40, accuracy: 0.0001)
 
         defaults.set(0.51, forKey: TargetSpeakerTuning.uncertainSimilarityFloorKey)
         defaults.set(0.58, forKey: TargetSpeakerTuning.uncertainContinuityThresholdKey)
@@ -516,7 +641,7 @@ final class TargetSpeakerFilterTests: XCTestCase {
         defaults.set(Double.nan, forKey: TargetSpeakerTuning.minCrossRecordingSimilarityKey)
         let invalid = TargetSpeakerTuning.resolved(from: defaults)
         XCTAssertEqual(invalid.minRecordingCoherence, 0.47, accuracy: 0.0001, "out-of-range must fall back")
-        XCTAssertEqual(invalid.minCrossRecordingSimilarity, 0.0, accuracy: 0.0001, "non-finite must fall back")
+        XCTAssertEqual(invalid.minCrossRecordingSimilarity, 0.40, accuracy: 0.0001, "non-finite must fall back")
     }
 
     /// Case (a) part 1: a recording whose windows all agree with each other (one speaker) sails
@@ -570,6 +695,50 @@ final class TargetSpeakerFilterTests: XCTestCase {
             from: [recording, recording], store: InMemoryTargetSpeakerProfileStore(),
             tuning: TargetSpeakerTuning.defaultValue.withoutEnrollmentFloors)
         XCTAssertFalse(profile.embeddings.isEmpty)
+    }
+
+    func testDifferentCoherentSpeakersCannotReplaceOrExtendExistingProfile() async throws {
+        let store = InMemoryTargetSpeakerProfileStore()
+        let original = try makeProfile()
+        try store.save(original)
+        let recording = Array(repeating: Float(0.2), count: 48 * TargetSpeakerFilterConfiguration.vadFrameSamples)
+        let model = MockTargetSpeakerModel(
+            embeddings: Array(repeating: unitVector(), count: 15) + [vector(withCosine: 0)],
+            frameCount: 48
+        )
+        let filter = TargetSpeakerFilter(model: model)
+        do {
+            _ = try await filter.createProfile(from: [recording, recording], store: store, tuning: .defaultValue)
+            XCTFail("unrelated recordings should require explicit override")
+        } catch let error as TargetSpeakerEnrollmentError {
+            XCTAssertEqual(error, .crossRecordingMismatch(measured: 0, floor: 0.40))
+        }
+        XCTAssertEqual(try store.load(), original)
+        do {
+            _ = try await filter.appendConfirmedCandidate(recording, to: original, store: store, tuning: .defaultValue)
+            XCTFail("a different voice should not extend the profile")
+        } catch let error as TargetSpeakerEnrollmentError {
+            XCTAssertEqual(error, .candidateMismatch)
+        }
+        XCTAssertEqual(try store.load(), original)
+    }
+
+    func testAppendDropsUnsupportedWindowsBeforeSamplingAndCanBeUndone() async throws {
+        let original = try makeProfile()
+        let store = InMemoryTargetSpeakerProfileStore()
+        try store.save(original)
+        let model = MockTargetSpeakerModel(
+            embeddings: [vector(withCosine: 0)] + Array(repeating: unitVector(), count: 14),
+            frameCount: 48
+        )
+        let filter = TargetSpeakerFilter(model: model)
+        let recording = Array(repeating: Float(0.2), count: 48 * TargetSpeakerFilterConfiguration.vadFrameSamples)
+        let receipt = try await filter.appendConfirmedCandidateWithReceipt(
+            recording, to: original, store: store, tuning: .defaultValue
+        )
+        XCTAssertEqual(receipt.appendedProfile.embeddings, original.embeddings + Array(repeating: unitVector(), count: 10))
+        try filter.undoConfirmedAppend(receipt, store: store)
+        XCTAssertEqual(try store.load(), original)
     }
 
     /// Case (b): the two enrollment recordings are deliberately captured in different postures, so

@@ -237,15 +237,19 @@ extension AppState {
         return max(media, threshold - clearWakeSpeakerThreshold)
     }
 
-    /// Whether the wake clip sounds like the enrolled user; true when the check is off. A model
-    /// error lets the wake through: a failed download must not silence "Jarvis" altogether.
+    /// A missing check or a model error cannot verify identity. The session can
+    /// still match on the subsequent command.
     func wakeSpeakerMatches(audio: [Float], clipID: UUID? = nil, margin: Float = 0) async -> Bool {
-        guard targetSpeakerGuardsWakeWord, let profile = wakeTargetSpeakerProfile else { return true }
-        let threshold = TargetSpeakerFilter.wakeThreshold - margin
+        guard targetSpeakerGuardsWakeWord, let profile = wakeTargetSpeakerProfile else { return false }
         let started = Date()
         do {
-            let score = try await targetSpeakerFilter.wakeSpeakerScore(samples: audio, profile: profile)
-            let matched = score >= threshold
+            guard let evidence = try await targetSpeakerFilter.speakerCheck(
+                samples: audio, profile: profile, mic: wakeTargetSpeakerMic,
+                playback: mediaPlaying, base: TargetSpeakerFilter.wakeThreshold - margin
+            ) else { return false }
+            let score = evidence.score
+            let threshold = evidence.threshold
+            let matched = evidence.matches
             WakeClipLog.shared.update(clipID) {
                 $0.speakerScore = score
                 $0.speakerThreshold = threshold
@@ -255,8 +259,8 @@ extension AppState {
                          Int(Date().timeIntervalSince(started) * 1000)))
             return matched
         } catch {
-            owLog("[WakeWord] Speaker check failed, allowing wake: \(error)")
-            return true
+            owLog("[WakeWord] Speaker check failed, voice unverified: \(error)")
+            return false
         }
     }
 

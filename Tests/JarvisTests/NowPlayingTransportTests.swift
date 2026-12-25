@@ -21,6 +21,29 @@ final class NowPlayingTransportTests: XCTestCase {
         }
     }
 
+    func testVideoPauseChecksTheSamePlayerAfterSending() {
+        let playing = MediaPlaybackSnapshot(playerID: "a", isPlaying: true, itemID: "v")
+        var paused = playing
+        paused.isPlaying = false
+        let other = MediaPlaybackSnapshot(playerID: "a", isPlaying: false, itemID: "other")
+        let remote = Remote(listed: [playing], [paused])
+        XCTAssertEqual(VideoController.mediaRemoteFallback(.pause, bridge: remote), "Video durduruldu")
+        XCTAssertEqual(remote.commands, [.pause])
+        let delayed = Remote(listed: [playing], [playing, paused])
+        XCTAssertEqual(VideoController.mediaRemoteFallback(.pause, bridge: delayed), "Video durduruldu")
+        XCTAssertEqual(delayed.commands, [.pause])
+        for state in [playing, other, nil] {
+            let remote = Remote(listed: [playing], [state])
+            XCTAssertEqual(VideoController.mediaRemoteFallback(.pause, bridge: remote), VideoController.pauseUnconfirmed)
+            XCTAssertEqual(remote.commands, [.pause])
+        }
+        let spotify = Remote(listed: [.init(playerID: "42:com.spotify.client:music", isPlaying: true)], [])
+        XCTAssertNil(VideoController.mediaRemoteFallback(.pause, bridge: spotify))
+        XCTAssertTrue(spotify.commands.isEmpty)
+        XCTAssertLessThanOrEqual(VideoController.tabTimeout(for: .pause), 2)
+        XCTAssertEqual(VideoController.tabTimeout(for: .seekBy(10)), 8)
+    }
+
     private final class Player: ScriptedMediaPlayer {
         let name = "Spotify"
         let coveredBundleIDs: Set<String> = ["com.spotify.client"]

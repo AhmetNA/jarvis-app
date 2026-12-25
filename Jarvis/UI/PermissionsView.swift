@@ -14,7 +14,7 @@ struct PermissionsView: View {
                     if kind != PermissionsManager.Kind.allCases.last { Divider() }
                 }
             }
-            .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 10))
+            .settingsSurface(padding: 0)
 
             HStack {
                 Button {
@@ -59,8 +59,8 @@ struct PermissionsView: View {
                 .disabled(busy != nil)
             }
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 9)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 12)
     }
 
     private func statusBadge(_ status: PermissionsManager.Status?) -> some View {

@@ -278,7 +278,8 @@ final class AgentProjectMatcherTests: XCTestCase {
         XCTAssertEqual(name("Bitirme"), "Bitirme")
         XCTAssertEqual(name("bitirme"), "Bitirme")
         XCTAssertEqual(name("Jarvis"), "Jarvis")
-        XCTAssertEqual(name("Open Visper"), "Jarvis")
+        XCTAssertEqual(name("Jar vis"), "Jarvis")
+        XCTAssertEqual(name("Carvis"), "Jarvis")
         XCTAssertEqual(name("yeni nesil web"), "Yeni Nesil")
         XCTAssertEqual(name("dört x bir"), "4x1")
     }

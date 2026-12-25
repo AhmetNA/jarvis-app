@@ -2,118 +2,129 @@ import SwiftUI
 
 struct MenuBarContentView: View {
     @Environment(AppState.self) private var appState
+    @State private var usageExpanded = false
 
     var body: some View {
-        LiquidGlassContainer(spacing: 14) {
-        VStack(alignment: .leading, spacing: 14) {
-            header
+        VStack(spacing: 0) {
+            HStack(spacing: 9) {
+                Image(nsImage: .jarvisMenuBarLogo)
+                    .resizable()
+                    .frame(width: 24, height: 24)
+                    .accessibilityHidden(true)
+                Text("Jarvis").font(.system(size: 23, design: .serif))
+                Spacer(minLength: 4)
+                Circle().fill(status.color).frame(width: 7, height: 7)
+                Text(loc(status.text)).font(Ink.small).foregroundStyle(.secondary)
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 14)
 
-            Divider()
+            Divider().padding(.horizontal, 10)
+            ViewThatFits(in: .vertical) {
+                controls.fixedSize(horizontal: false, vertical: true)
+                ScrollView { controls }
+            }
+            .frame(maxHeight: max(120, (NSScreen.main?.visibleFrame.height ?? 800) - 156))
 
+            Divider().padding(.horizontal, 10)
+            HStack {
+                Button {
+                    showWindow { SettingsWindowController.shared.show() }
+                } label: {
+                    Label("Ayarlar…", systemImage: "gearshape")
+                }
+                .keyboardShortcut(",", modifiers: .command)
+                Spacer()
+                Button {
+                    NSApp.terminate(nil)
+                } label: {
+                    Label("Çıkış", systemImage: "power")
+                }
+            }
+            .font(Ink.small)
+            .foregroundStyle(.secondary)
+            .buttonStyle(MenuRowStyle())
+            .padding(.vertical, 5)
+        }
+        .padding(.horizontal, 10)
+        .frame(width: 334)
+        // MenuBarExtra probes the minimum height. Use the capped content's ideal
+        // height so the ScrollView fallback can't collapse the controls to zero.
+        .fixedSize(horizontal: false, vertical: true)
+        .background(Ink.background)
+        .task(id: appState.modelLoaded) {
+            if appState.modelLoaded { appState.prepareRecordingPreviews() }
+        }
+        .task(id: appState.replayStatus) {
+            guard appState.replayStatus == "Kopyalandı" else { return }
+            try? await Task.sleep(for: .seconds(2))
+            if !Task.isCancelled, appState.replayStatus == "Kopyalandı" { appState.replayStatus = nil }
+        }
+    }
+
+    private var controls: some View {
+        VStack(spacing: 0) {
             if !appState.accessibilityGranted {
                 accessibilityRow
             }
             if let release = AppUpdater.shared.available {
                 updateRow(release)
             }
-
-            wakeWordRow
-
+            HStack(spacing: 10) {
+                symbol("ear", color: appState.wakeWordBlocked ? Ink.warning : appState.wakeWordListening ? .accentColor : Ink.secondary)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("Sesle başlat")
+                    if appState.wakeWordBlocked {
+                        Text(loc(appState.wakeWordStatus))
+                            .font(Ink.small).foregroundStyle(Ink.warning)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                Spacer(minLength: 4)
+                Toggle("“Jarvis” sözcüğünü dinle", isOn: Binding(
+                    get: { appState.wakeWordEnabled }, set: { appState.wakeWordEnabled = $0 }
+                ))
+                .toggleStyle(.switch)
+                .labelsHidden()
+                .help(loc(appState.wakeWordStatus))
+            }
+            .padding(.horizontal, 10)
+            .frame(minHeight: 44)
             systemAudioRow
-
             meetingRow
-
             TimersSection()
-
             recordingsSection
-
-            if let replayStatus = appState.replayStatus {
-                Text(loc(replayStatus))
-                    .font(.caption)
+            if let message = appState.replayStatus, message != "Kopyalandı" {
+                Text(loc(message))
+                    .font(Ink.small)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
+                    .padding(8)
             }
-
-            Divider()
-
-            footer
+            Divider().padding(.horizontal, 10).padding(.vertical, 5)
+            DailyUsageView(usage: appState.dictationUsage, expanded: $usageExpanded)
         }
-        }
-        .padding(16)
-        .frame(width: 350)
-        .task(id: appState.modelLoaded) {
-            if appState.modelLoaded {
-                appState.prepareRecordingPreviews()
-            }
-        }
+        .font(.system(size: 13, weight: .medium))
+        .padding(.vertical, 6)
     }
 
-    private var header: some View {
-        HStack(spacing: 11) {
-            Image(systemName: "waveform")
-                .font(.system(size: 17, weight: .semibold))
-                .foregroundStyle(.white)
-                .frame(width: 38, height: 38)
-                .liquidGlass(in: RoundedRectangle(cornerRadius: 11, style: .continuous), tint: Color.accentColor.opacity(0.7), clear: true, interactive: true)
-
-            VStack(alignment: .leading, spacing: 2) {
-                Text("Jarvis")
-                    .font(.headline)
-                HStack(spacing: 5) {
-                    Circle()
-                        .fill(statusColor)
-                        .frame(width: 6, height: 6)
-                    Text(loc(statusText))
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-            }
-            Spacer()
-        }
-    }
-
-    private var wakeWordRow: some View {
-        HStack(spacing: 10) {
-            Image(systemName: appState.wakeWordBlocked ? "ear.trianglebadge.exclamationmark" : appState.wakeWordListening ? "ear.fill" : "ear")
-                .font(.system(size: 15, weight: .semibold))
-                .foregroundStyle(appState.wakeWordBlocked ? Color.orange : appState.wakeWordListening ? Color.accentColor : .secondary)
-                .frame(width: 30, height: 30)
-                .liquidGlass(in: RoundedRectangle(cornerRadius: 8, style: .continuous), tint: Color.accentColor.opacity(0.2), clear: true)
-            VStack(alignment: .leading, spacing: 2) {
-                Text("Sesle başlat")
-                    .font(.subheadline.weight(.semibold))
-                    .lineLimit(1)
-                if appState.wakeWordBlocked {
-                    Text(loc(appState.wakeWordStatus))
-                        .font(.caption)
-                        .foregroundStyle(.orange)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-            }
-            Spacer(minLength: 4)
-            Toggle("", isOn: Binding(get: { appState.wakeWordEnabled }, set: { appState.wakeWordEnabled = $0 }))
-                .toggleStyle(.switch)
-                .controlSize(.small)
-                .labelsHidden()
-                .accessibilityLabel("“Jarvis” sözcüğünü dinle")
-                .help(loc(appState.wakeWordStatus))
-        }
-        .padding(10)
-        .liquidGlass(in: RoundedRectangle(cornerRadius: 14, style: .continuous), interactive: true)
+    private func symbol(_ name: String, color: Color = Ink.secondary) -> some View {
+        Image(systemName: name)
+            .font(.system(size: 15))
+            .foregroundStyle(color)
+            .frame(width: 22)
+            .accessibilityHidden(true)
     }
 
     private func updateRow(_ release: AppUpdater.Release) -> some View {
         let updater = AppUpdater.shared
         return HStack(spacing: 10) {
-            Image(systemName: "arrow.down.circle.fill")
-                .foregroundStyle(Color.accentColor)
+            symbol("arrow.down.circle.fill", color: .accentColor)
             VStack(alignment: .leading, spacing: 2) {
                 Text("Güncelleme var: \(release.version)")
-                    .font(.subheadline.weight(.semibold))
                 if let status = updater.status {
                     Text(status)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .font(Ink.small).foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
@@ -123,20 +134,16 @@ struct MenuBarContentView: View {
                 .disabled(updater.installing)
         }
         .padding(10)
-        .liquidGlass(in: RoundedRectangle(cornerRadius: 14, style: .continuous), interactive: true)
+        .background(Color.accentColor.opacity(0.09), in: RoundedRectangle(cornerRadius: 10))
     }
 
-    /// Without Accessibility the Fn key and the other global shortcuts do nothing.
     private var accessibilityRow: some View {
         HStack(spacing: 10) {
-            Image(systemName: "exclamationmark.triangle.fill")
-                .foregroundStyle(.orange)
+            symbol("exclamationmark.triangle.fill", color: Ink.warning)
             VStack(alignment: .leading, spacing: 2) {
                 Text("Fn çalışmıyor")
-                    .font(.subheadline.weight(.semibold))
                 Text("Erişilebilirlik izni gerekli")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .font(Ink.small).foregroundStyle(.secondary)
             }
             Spacer(minLength: 4)
             Button("İzin ver") {
@@ -146,71 +153,65 @@ struct MenuBarContentView: View {
             .controlSize(.small)
         }
         .padding(10)
-        .liquidGlass(in: RoundedRectangle(cornerRadius: 14, style: .continuous), interactive: true)
+        .background(Ink.warning.opacity(0.09), in: RoundedRectangle(cornerRadius: 10))
+    }
+
+    /// Opening another window changes which window is key.
+    private func showWindow(_ open: () -> Void) {
+        let panel = NSApp.keyWindow
+        open()
+        panel?.close()
     }
 
     private var meetingRow: some View {
-        HStack(spacing: 10) {
-            Image(systemName: appState.meetingActive ? "person.2.wave.2.fill" : "person.2.wave.2")
-                .font(.system(size: 15, weight: .semibold))
-                .foregroundStyle(appState.meetingActive ? Color.red : .secondary)
-                .frame(width: 30, height: 30)
-                .liquidGlass(in: RoundedRectangle(cornerRadius: 8, style: .continuous), tint: Color.accentColor.opacity(0.2), clear: true)
-            VStack(alignment: .leading, spacing: 2) {
-                Text("Toplantı modu")
-                    .font(.subheadline.weight(.semibold))
-                    .lineLimit(1)
-                if appState.meetingActive {
-                    Text(appState.meeting?.state == .paused ? "Duraklatıldı" : "Kaydediliyor")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-            }
-            Spacer(minLength: 4)
+        HStack(spacing: 4) {
             Button {
-                // Grab the menu panel first: opening the meeting window makes it key instead.
-                let menuPanel = NSApp.keyWindow
-                if appState.meetingActive {
-                    MeetingWindowController.shared.show()
-                } else {
-                    appState.startMeeting()
-                }
-                menuPanel?.close()
+                showWindow { MeetingWindowController.shared.show() }
             } label: {
-                HStack(spacing: 5) {
-                    Image(systemName: appState.meetingActive ? "macwindow" : "record.circle")
-                        .font(.system(size: 10, weight: .bold))
-                    Text(appState.meetingActive ? "Aç" : "Başlat")
-                        .font(.system(size: 12, weight: .semibold))
+                HStack(spacing: 10) {
+                    symbol("person.2", color: appState.meetingActive ? status.color : Ink.secondary)
+                    Text("Toplantılar")
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(.tertiary)
+                    Spacer(minLength: 0)
                 }
-                .foregroundStyle(.white)
-                .padding(.horizontal, 10)
-                .frame(height: 28)
-                .liquidGlass(in: Capsule(), tint: appState.meetingActive ? .red : .accentColor, clear: true, interactive: true)
             }
-            .buttonStyle(.plain)
-            .disabled(!appState.meetingActive && !appState.modelLoaded && !appState.whisperSuspendedForIdle)
+            .buttonStyle(MenuRowStyle())
+            .help("Toplantı penceresini aç")
+            Button {
+                showWindow {
+                    if appState.meetingActive { MeetingWindowController.shared.show() }
+                    else { appState.startMeeting() }
+                }
+            } label: {
+                Label {
+                    Text(loc(appState.meetingActive ? "Aç" : "Başlat"))
+                } icon: {
+                    Image(systemName: appState.meetingActive ? "macwindow" : "record.circle")
+                }
+                .frame(minWidth: 60)
+            }
+            .buttonStyle(.borderedProminent)
+            .buttonBorderShape(.capsule)
+            .accessibilityLabel(loc(appState.meetingActive ? "Toplantı penceresini aç" : "Toplantı başlat"))
+            .disabled(!appState.meetingActive && !modelReady)
+            .padding(.trailing, 10)
         }
-        .padding(10)
-        .liquidGlass(in: RoundedRectangle(cornerRadius: 14, style: .continuous), interactive: true)
+        .frame(minHeight: 44)
     }
 
     private var systemAudioRow: some View {
         HStack(spacing: 10) {
-            Image(systemName: appState.systemAudioEnabled ? "speaker.wave.2.fill" : "speaker.wave.2")
-                .font(.system(size: 15, weight: .semibold))
-                .foregroundStyle(appState.systemAudioEnabled ? Color.accentColor : .secondary)
-                .frame(width: 30, height: 30)
-                .liquidGlass(in: RoundedRectangle(cornerRadius: 8, style: .continuous), tint: Color.accentColor.opacity(0.2), clear: true)
-            VStack(alignment: .leading, spacing: 2) {
+            symbol("speaker.wave.2", color: appState.systemAudioEnabled ? Ink.live : Ink.secondary)
+            VStack(alignment: .leading, spacing: 3) {
                 Text("Bilgisayar sesi")
-                    .font(.subheadline.weight(.semibold))
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.9)
-                if appState.systemAudioStatus != "Kapalı" {
-                    Text(loc(appState.systemAudioIsRecording ? "Kaydediliyor" : appState.systemAudioStatus))
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                if appState.systemAudioIsRecording, let start = appState.systemAudioStartedAt {
+                    Text(start, style: .timer)
+                        .monospacedDigit().font(Ink.small).foregroundStyle(Ink.live)
+                } else if appState.systemAudioStatus != "Kapalı" {
+                    Text(loc(appState.systemAudioStatus))
+                        .font(Ink.small).foregroundStyle(.secondary)
                         .lineLimit(3)
                         .fixedSize(horizontal: false, vertical: true)
                         .help(loc(appState.systemAudioStatus))
@@ -222,27 +223,25 @@ struct MenuBarContentView: View {
                     appState.stopSystemAudioListening()
                 } else {
                     appState.startSystemAudioListening()
-                    // Close the MenuBarExtra panel so it doesn't sit over what's being listened to.
                     NSApp.keyWindow?.close()
                 }
             } label: {
-                HStack(spacing: 5) {
+                Label {
+                    Text(loc(appState.systemAudioEnabled ? "Bitir" : "Başlat"))
+                } icon: {
                     Image(systemName: appState.systemAudioEnabled ? "stop.fill" : "play.fill")
-                        .font(.system(size: 10, weight: .bold))
-                    Text(appState.systemAudioEnabled ? "Bitir" : "Başlat")
-                        .font(.system(size: 12, weight: .semibold))
+                        .font(.system(size: 10))
                 }
-                .foregroundStyle(.white)
-                .padding(.horizontal, 10)
-                .frame(height: 28)
-                .liquidGlass(in: Capsule(), tint: systemAudioButtonColor, clear: true, interactive: true)
+                .frame(minWidth: 60)
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel(appState.systemAudioEnabled ? "Kaydı bitir ve metni panoya kopyala" : "Bilgisayar sesini kaydetmeye başla")
-            .disabled(appState.meetingActive || (!appState.modelLoaded && !appState.whisperSuspendedForIdle && !appState.systemAudioEnabled))
+            .buttonStyle(.bordered)
+            .buttonBorderShape(.capsule)
+            .foregroundStyle(appState.systemAudioEnabled ? Ink.live : Ink.text)
+            .accessibilityLabel(loc(appState.systemAudioEnabled ? "Kaydı bitir ve metni panoya kopyala" : "Bilgisayar sesini kaydetmeye başla"))
+            .disabled(appState.meetingActive || (!modelReady && !appState.systemAudioEnabled))
         }
-        .padding(10)
-        .liquidGlass(in: RoundedRectangle(cornerRadius: 14, style: .continuous), interactive: true)
+        .padding(.horizontal, 10)
+        .frame(minHeight: 44)
     }
 
     /// Recordings that gave no text (a too-short or silent Fn press) stay on disk but not here.
@@ -254,130 +253,173 @@ struct MenuBarContentView: View {
     private var recordingsSection: some View {
         let recordings = shownRecordings
         if let latest = recordings.first {
-            Divider()
-
+            Divider().padding(.horizontal, 10).padding(.vertical, 6)
+            let copied = appState.replayStatus == "Kopyalandı"
             Button {
                 appState.copyRecordingTranscript(latest)
             } label: {
-                HStack(spacing: 11) {
-                    Image(systemName: "doc.text")
-                        .font(.system(size: 15, weight: .semibold))
-                        .frame(width: 34, height: 34)
-                        .liquidGlass(in: RoundedRectangle(cornerRadius: 9, style: .continuous), tint: Color.accentColor.opacity(0.2), clear: true)
-
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text("Son kayıt")
-                            .font(.subheadline.weight(.semibold))
-                        let previewWords = loc(latest.previewLabel).split(whereSeparator: \.isWhitespace)
-                        Text(previewWords.prefix(6).joined(separator: " ") + (previewWords.count > 6 ? "…" : ""))
-                            .font(.caption)
+                HStack(spacing: 10) {
+                    symbol("doc.text")
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack(spacing: 6) {
+                            Text(loc(copied ? "Kopyalandı" : "Son kayıt"))
+                            Text(latest.durationLabel)
+                                .monospacedDigit().font(.caption).foregroundStyle(.secondary)
+                        }
+                        Text(loc(latest.previewLabel))
+                            .font(Ink.small)
                             .foregroundStyle(.secondary)
-                            .lineLimit(1)
                             .multilineTextAlignment(.leading)
+                            .lineLimit(2)
                     }
                     Spacer(minLength: 0)
-                    Image(systemName: "doc.on.clipboard")
-                        .foregroundStyle(.secondary)
+                    Image(systemName: copied ? "checkmark" : "doc.on.doc")
+                        .foregroundStyle(copied ? Color.green : Ink.secondary)
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(10)
-                .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-                .liquidGlass(in: RoundedRectangle(cornerRadius: 14, style: .continuous), interactive: true)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(MenuRowStyle())
             .disabled(latest.transcript?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
-            .help(loc("Metni kopyala"))
+            .help("Metni kopyala")
+            .accessibilityHint("Metni kopyala")
 
             if recordings.count > 1 {
-                Menu {
-                    ForEach(recordings.dropFirst()) { recording in
-                        Button(recording.menuLabel) {
-                            appState.replayRecording(recording)
+                HStack(spacing: 10) {
+                    symbol("clock.arrow.circlepath")
+                    Menu("Önceki kayıtlar") {
+                        ForEach(recordings.dropFirst()) { recording in
+                            Button(recording.menuLabel) { appState.replayRecording(recording) }
+                                .disabled(isBusy)
                         }
-                        .disabled(isBusy)
                     }
-                } label: {
-                    HStack {
-                        Label("Önceki kayıtlar", systemImage: "clock.arrow.circlepath")
-                        Spacer()
-                        Text("\(recordings.count - 1)")
-                            .foregroundStyle(.secondary)
-                        Image(systemName: "chevron.down")
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
-                    }
+                    .menuStyle(.borderlessButton)
+                    .fixedSize()
+                    Spacer()
+                    Text("\(recordings.count - 1)")
+                        .font(Ink.small.monospacedDigit())
+                        .foregroundStyle(.secondary)
                 }
-                .menuStyle(.borderlessButton)
+                .padding(.horizontal, 10)
+                .frame(minHeight: 34)
             }
         }
     }
 
-    private var footer: some View {
-        HStack {
-            Button {
-                NSApplication.shared.terminate(nil)
-            } label: {
-                Label("Çıkış", systemImage: "power")
-            }
-            .glassButtonStyle()
-            Spacer()
-            Button {
-                SettingsWindowController.shared.show()
-            } label: {
-                Label("Ayarlar…", systemImage: "gearshape")
-            }
-            .glassProminentButtonStyle()
-            .keyboardShortcut(",", modifiers: .command)
-        }
-    }
+    private var modelReady: Bool { appState.modelLoaded || appState.whisperSuspendedForIdle }
 
     private var isBusy: Bool {
         appState.replayingRecordingID != nil || appState.recordingState != .idle || appState.systemAudioIsTranscribing
     }
 
-    private var systemAudioButtonColor: Color {
-        appState.systemAudioEnabled ? .red : .accentColor
-    }
-
-    private var statusText: String {
-        if appState.modelLoading { return "Model yükleniyor" }
-        switch appState.shownRecordingState {
-        case .recording: return "Kaydediliyor"
-        case .transcribing: return "İşleniyor"
-        case .idle:
-            if appState.systemAudioIsRecording { return "Bilgisayar sesi kaydediliyor" }
-            if appState.systemAudioIsTranscribing { return "Bilgisayar sesi işleniyor" }
-            if appState.systemAudioEnabled { return "Bilgisayar sesi açılıyor" }
-            return (appState.whisperSuspendedForIdle || appState.modelLoaded) ? "Hazır" : "Model hazır değil"
+    private var status: (text: String, color: Color) {
+        if appState.meetingActive {
+            switch appState.meeting?.state {
+            case .running: return ("Toplantı kaydediliyor", Ink.live)
+            case .paused: return ("Duraklatıldı", Ink.warning)
+            case .finishing: return ("Kayıt bitiriliyor…", Ink.warning)
+            default: return ("Toplantı başlıyor…", Ink.warning)
+            }
         }
-    }
-
-    private var statusColor: Color {
-        if appState.modelLoading { return .orange }
+        if appState.modelLoading { return ("Model yükleniyor", Ink.warning) }
         switch appState.shownRecordingState {
-        case .recording: return .red
-        case .transcribing: return .orange
+        case .recording: return ("Kaydediliyor", Ink.live)
+        case .transcribing: return ("İşleniyor", Ink.warning)
         case .idle:
-            if appState.systemAudioIsRecording { return .red }
-            if appState.systemAudioIsTranscribing { return .orange }
-            return (appState.modelLoaded || appState.whisperSuspendedForIdle) ? .green : .orange
+            if appState.systemAudioIsRecording { return ("Bilgisayar sesi kaydediliyor", Ink.live) }
+            if appState.systemAudioIsTranscribing { return ("Bilgisayar sesi işleniyor", Ink.warning) }
+            if appState.systemAudioEnabled { return ("Bilgisayar sesi açılıyor", Ink.warning) }
+            return modelReady ? ("Hazır", .green) : ("Model hazır değil", Ink.warning)
         }
     }
 }
 
-// MARK: - Liquid Glass
-
-/// Groups glass shapes so they blend/morph together on macOS 26+; plain stack otherwise.
-private struct LiquidGlassContainer<Content: View>: View {
-    var spacing: CGFloat
-    @ViewBuilder var content: Content
+private struct DailyUsageView: View {
+    let usage: DictationUsage
+    @Binding var expanded: Bool
+    @AppStorage("dictationTypingWordsPerMinute") private var typingSpeed = 40
 
     var body: some View {
-        if #available(macOS 26.0, *) {
-            GlassEffectContainer(spacing: spacing) { content }
-        } else {
-            content
+        TimelineView(.everyMinute) { context in
+            let day = usage.totals(on: context.date)
+            VStack(alignment: .leading, spacing: 0) {
+                Button {
+                    expanded.toggle()
+                } label: {
+                    HStack(spacing: 8) {
+                        metric("Bugün", value: day.words == 1 ? Text("1 kelime") : Text("\(day.words) kelime"))
+                        metric("Tahmini kazanç", value: Text(duration(day.savedSeconds(at: typingSpeed))))
+                        Image(systemName: expanded ? "chevron.up" : "chevron.down")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                    }
+                    .monospacedDigit()
+                }
+                .buttonStyle(MenuRowStyle())
+                .accessibilityHint(expanded ? "Ayrıntıları gizle" : "Ayrıntıları göster")
+                if expanded {
+                    VStack(spacing: 9) {
+                        detail("Dikte sayısı", value: day.dictations.formatted())
+                        detail("Dikte süresi", value: duration(day.seconds))
+                        detail("Klavyeyle tahmini süre", value: duration(day.typingSeconds(at: typingSpeed)))
+                        Divider()
+                        HStack {
+                            Text("Yazma hızı")
+                            Spacer()
+                            Text("\(typingSpeed) kelime/dk")
+                            Stepper("Yazma hızı", value: $typingSpeed, in: 10...150, step: 5)
+                                .labelsHidden()
+                                .accessibilityValue(Text("\(typingSpeed) kelime/dk"))
+                        }
+                        Text("Yalnızca yapıştırılan dikteler sayılır. Tahmini yazma süresinden kayıt ve işleme süresi düşülür.")
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .font(Ink.small)
+                    .monospacedDigit()
+                    .padding(10)
+                    .background(Ink.fill, in: RoundedRectangle(cornerRadius: 10))
+                }
+            }
         }
+    }
+
+    private func metric(_ title: LocalizedStringKey, value: Text) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(title).font(Ink.small).foregroundStyle(.secondary)
+            value.font(.system(size: 15, weight: .semibold))
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func detail(_ title: LocalizedStringKey, value: String) -> some View {
+        HStack {
+            Text(title)
+            Spacer()
+            Text(value).fontWeight(.medium)
+        }
+    }
+
+    private func duration(_ seconds: TimeInterval) -> String {
+        let locale = Locale(identifier: InterfaceLanguage.launched)
+        return Duration.seconds(seconds.rounded()).formatted(
+            .units(allowed: [.hours, .minutes, .seconds], width: .abbreviated, maximumUnitCount: 2)
+            .locale(locale)
+        )
+    }
+}
+
+private struct MenuRowStyle: ButtonStyle {
+    @Environment(\.isEnabled) private var enabled
+    @State private var hovering = false
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .padding(.horizontal, 10)
+            .padding(.vertical, 8)
+            .contentShape(Rectangle())
+            .background(Color.primary.opacity(configuration.isPressed ? 0.10 : hovering && enabled ? 0.055 : 0),
+                        in: RoundedRectangle(cornerRadius: 8))
+            .onHover { hovering = $0 }
     }
 }
 
@@ -392,24 +434,6 @@ extension View {
                 .background((tint ?? .clear).opacity(0.85), in: shape)
                 .background(.ultraThinMaterial, in: shape)
                 .overlay(shape.stroke(Color.white.opacity(0.18), lineWidth: 0.5))
-        }
-    }
-
-    @ViewBuilder
-    func glassButtonStyle() -> some View {
-        if #available(macOS 26.0, *) {
-            self.buttonStyle(.glass)
-        } else {
-            self.buttonStyle(.bordered)
-        }
-    }
-
-    @ViewBuilder
-    func glassProminentButtonStyle() -> some View {
-        if #available(macOS 26.0, *) {
-            self.buttonStyle(.glassProminent)
-        } else {
-            self.buttonStyle(.borderedProminent)
         }
     }
 }
@@ -434,7 +458,7 @@ private struct TimersSection: View {
                     }
                 }
                 .padding(10)
-                .liquidGlass(in: RoundedRectangle(cornerRadius: 14, style: .continuous), interactive: true)
+                .background(Ink.fill, in: RoundedRectangle(cornerRadius: 10))
             }
         }
     }

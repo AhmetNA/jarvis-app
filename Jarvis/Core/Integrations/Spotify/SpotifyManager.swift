@@ -97,7 +97,7 @@ final class SpotifyManager: @unchecked Sendable {
         /// implicit requests still use the existing grounded interpretation path.
         var isDirectControl: Bool {
             switch self {
-            case .pause, .play, .next, .previous, .setVolume, .adjustVolume, .currentTrack:
+            case .pause, .play, .next, .previous, .setVolume, .adjustVolume, .currentTrack, .transferPlayback:
                 return true
             default: return false
             }

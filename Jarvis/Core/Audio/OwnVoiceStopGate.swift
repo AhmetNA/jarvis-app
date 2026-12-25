@@ -84,9 +84,9 @@ struct OwnVoiceStopGate {
     }
 
     /// `time`: when the scored window ended.
-    mutating func record(score: Float, at time: TimeInterval) -> Verdict {
+    mutating func record(score: Float, at time: TimeInterval, threshold: Float? = nil) -> Verdict {
         guard speechDuration(endingAt: time) >= minSpeechInWindow else { return .keep }
-        if score >= userThreshold {
+        if score >= (threshold ?? userThreshold) {
             userHeard = true
             lastUserMatch = time
             misses = 0

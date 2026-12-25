@@ -67,7 +67,7 @@ struct SettingsView: View {
             case .corrections: "text.badge.checkmark"
             case .jarvis: "ear"
             case .voice: "person.wave.2"
-            case .meeting: "person.2.wave.2"
+            case .meeting: "person.2"
             case .accounts: "key"
             case .permissions: "lock.shield"
             }
@@ -76,9 +76,9 @@ struct SettingsView: View {
         var group: String? {
             switch self {
             case .general, .models: nil
-            case .dictation, .corrections: "DİKTE"
-            case .jarvis, .voice, .meeting: "JARVIS"
-            case .accounts, .permissions: "SİSTEM"
+            case .dictation, .corrections: "Dikte"
+            case .jarvis, .voice, .meeting: "Asistan"
+            case .accounts, .permissions: "Sistem"
             }
         }
     }
@@ -99,98 +99,131 @@ struct SettingsView: View {
     var body: some View {
         HStack(spacing: 0) {
             sidebar
-            Divider()
+            Rectangle().fill(Ink.hairline).frame(width: 1).ignoresSafeArea()
             if selectedTab == .corrections {
                 CorrectionsManagementView(settings: correctionsSection)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 ScrollView {
-                    VStack(alignment: .leading, spacing: 18) {
+                    VStack(alignment: .leading, spacing: 22) {
                         Text(loc(selectedTab.title))
-                            .font(.title2.weight(.semibold))
+                            .font(Ink.title)
+                            .foregroundStyle(Ink.text)
+                            .accessibilityAddTraits(.isHeader)
                         tabContent
                     }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(24)
+                    .frame(maxWidth: 720, alignment: .leading)
+                    .padding(.horizontal, 28)
+                    .padding(.top, 14)
+                    .padding(.bottom, 28)
+                    .frame(maxWidth: .infinity)
                 }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .id(selectedTab)
             }
         }
-        .frame(minWidth: 760, minHeight: 540)
+        .frame(minWidth: 760, minHeight: 508)
+        .background(Ink.background.ignoresSafeArea())
         .onAppear { appState.refreshPermissions() }
     }
 
+    @State private var hoveredTab: Tab?
+
     private var sidebar: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text("JARVIS")
-                .font(.caption2.weight(.semibold))
-                .foregroundStyle(.secondary)
-                .padding(.horizontal, 12)
-                .padding(.bottom, 12)
-            ForEach(Tab.allCases) { tab in
-                if let group = tab.group, Tab.allCases.first(where: { $0.group == group }) == tab {
-                    Text(loc(group))
-                        .font(.caption2.weight(.semibold))
-                        .foregroundStyle(.tertiary)
-                        .padding(.horizontal, 12)
-                        .padding(.top, 12)
-                        .padding(.bottom, 2)
-                }
-                Button {
-                    selectedTab = tab
-                } label: {
-                    HStack(spacing: 10) {
-                        Image(systemName: tab.symbol)
-                            .frame(width: 18)
-                        Text(loc(tab.title))
-                        Spacer(minLength: 0)
-                        if tab == .corrections {
-                            let count = CorrectionStore.shared.records.filter { $0.status == .candidate }.count
-                            if count > 0 {
-                                Text("\(count)")
-                                    .font(.caption2.weight(.bold))
-                                    .foregroundStyle(.orange)
-                            }
-                        }
-                    }
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 8)
-                    .contentShape(Rectangle())
-                    .background(selectedTab == tab ? Color.accentColor.opacity(0.13) : Color.clear,
-                                in: RoundedRectangle(cornerRadius: 8))
-                }
-                .buttonStyle(.plain)
-                .accessibilityValue(selectedTab == tab ? "Seçili" : "")
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 9) {
+                Image(nsImage: .jarvisMenuBarLogo)
+                    .resizable()
+                    .frame(width: 22, height: 22)
+                    .accessibilityHidden(true)
+                Text("Jarvis").font(.system(size: 22, design: .serif))
             }
-            Spacer()
-            Text("v1.0.0")
-                .font(.caption2)
-                .foregroundStyle(.tertiary)
-                .padding(.horizontal, 12)
+            .padding(.leading, 12)
+            .padding(.vertical, 18)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 3) {
+                    ForEach(Tab.allCases) { tab in
+                        if let group = tab.group, Tab.allCases.first(where: { $0.group == group }) == tab {
+                            Text(loc(group))
+                                .font(Ink.label)
+                                .foregroundStyle(.secondary)
+                                .padding(.leading, 12)
+                                .padding(.top, 14)
+                                .padding(.bottom, 3)
+                                .accessibilityAddTraits(.isHeader)
+                        }
+                        tabButton(tab)
+                    }
+                }
+            }
+            if let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String {
+                Text("v" + version)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .padding(12)
+            }
         }
-        .padding(12)
-        .frame(width: 185)
-        .frame(maxHeight: .infinity, alignment: .top)
-        .background(Color(nsColor: .controlBackgroundColor))
+        .padding(.horizontal, 12)
+        .frame(width: 202)
+        .background(Ink.sidebar.ignoresSafeArea())
+    }
+
+    private func tabButton(_ tab: Tab) -> some View {
+        let selected = selectedTab == tab
+        return Button {
+            selectedTab = tab
+        } label: {
+            HStack(spacing: 10) {
+                Image(systemName: tab.symbol)
+                    .foregroundStyle(selected ? Ink.text : Ink.secondary)
+                    .frame(width: 18)
+                Text(loc(tab.title))
+                    .font(.system(size: 13, weight: selected ? .semibold : .regular))
+                Spacer(minLength: 0)
+                if tab == .corrections {
+                    let count = CorrectionStore.shared.records.filter { $0.status == .candidate }.count
+                    if count > 0 {
+                        Text("\(count)")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(Ink.warning)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(Ink.warning.opacity(0.12), in: Capsule())
+                    }
+                }
+            }
+            .padding(.horizontal, 12)
+            .frame(height: 34)
+            .background(Color.primary.opacity(selected ? 0.09 : hoveredTab == tab ? 0.045 : 0),
+                        in: RoundedRectangle(cornerRadius: 8))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering in
+            if hovering { hoveredTab = tab }
+            else if hoveredTab == tab { hoveredTab = nil }
+        }
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
     @ViewBuilder
     private var tabContent: some View {
         switch selectedTab {
         case .general:
-            primaryGroup {
+            settingsGroup("Ses girişi") {
                 inputDeviceSection
+                Divider()
                 audioDuckingSection
-                languageSection
-                interfaceLanguageSection
             }
             if let error = appState.lastError {
                 Label(loc(error), systemImage: "exclamationmark.triangle.fill")
                     .font(.callout)
                     .foregroundStyle(.orange)
             }
-            Divider()
-            secondaryGroup {
+            settingsGroup("Dil ve başlangıç") {
+                languageSection
+                Divider()
+                interfaceLanguageSection
+                Divider()
                 launchAtLoginSection
             }
             advancedGroup(.general) {
@@ -199,10 +232,10 @@ struct SettingsView: View {
                 keepBuiltInMicSection
             }
         case .models:
-            jarvisSettingsGroup("İndirilecek modeller") {
+            settingsGroup("İndirilecek modeller") {
                 ModelDownloadsSection()
             }
-            jarvisSettingsGroup("Yazıya dökme") {
+            settingsGroup("Yazıya dökme") {
                 VStack(alignment: .leading, spacing: 6) {
                     transcriptionModelSection
                     if appState.modelLoading {
@@ -219,118 +252,98 @@ struct SettingsView: View {
                 pendingProviderApprovalSection
                 approvedProviderSection
             }
-            Divider()
-            jarvisSettingsGroup("Seslendirme") {
+            settingsGroup("Seslendirme") {
                 voiceSelectionSection
             }
-            Divider()
-            jarvisSettingsGroup("Sohbet") {
+            settingsGroup("Sohbet") {
                 chatModelSection
             }
-            Divider()
-            jarvisSettingsGroup("Yerel dil modeli") {
+            settingsGroup("Yerel dil modeli") {
                 localModelSection
             }
-            Divider()
-            jarvisSettingsGroup("Komutları anlama") {
+            settingsGroup("Komutları anlama") {
                 decisionSection
             }
         case .dictation:
-            primaryGroup {
-                modelSettingsLink
-                cleanupSection
-            }
-            Divider()
-            secondaryGroup {
-                textFormattingSection
-                Divider()
+            settingsGroup("Kayıt başlatma") {
                 trackpadHoldSection
+            }
+            settingsGroup("Metin temizleme") {
+                cleanupSection
+                modelSettingsLink
+            }
+            settingsGroup("Biçimlendirme") {
+                textFormattingSection
             }
         case .corrections:
             EmptyView()  // Full-height layout, drawn by `body`.
         case .jarvis:
-            jarvisSettingsGroup("Ses ve konuşma") {
+            settingsGroup("Ses ve konuşma") {
                 voiceRepliesSection
             }
-            Divider()
-            jarvisSettingsGroup("Başlatma ve kısayollar") {
+            settingsGroup("Başlatma ve kısayollar") {
                 wakeWordSection
+                Divider()
                 JarvisHotkeyRecorder()
                 JarvisHotkeyRecorder(slot: .typedRequest)
             }
-            Divider()
-            jarvisSettingsGroup("Bildirimler ve müzik") {
+            settingsGroup("Bildirimler ve müzik") {
                 jarvisIntegrationsSection
+                Divider()
                 musicSection
             }
-            Divider()
-            jarvisSettingsGroup("Kilit ekranı ve uzaktan kullanım") {
+            settingsGroup("Kilit ekranı ve uzaktan kullanım") {
                 jarvisRemoteSection
             }
-            Divider()
             advancedGroup(.jarvis) {
                 wakeThresholdsSection
             }
         case .meeting:
-            jarvisSettingsGroup("Toplantı modu") {
+            settingsGroup("Toplantı modu") {
                 MeetingOptionsView()
             }
-            Divider()
-            jarvisSettingsGroup("Tanınan sesler") {
+            settingsGroup("Tanınan sesler") {
                 MeetingVoicesView()
             }
         case .voice:
-            primaryGroup {
+            settingsGroup("Ses profilleri") {
                 targetSpeakerSection
             }
-            Divider()
-            secondaryGroup {
+            settingsGroup("Nerede geçerli") {
                 targetSpeakerScopeSection
             }
             advancedGroup(.voice) {
                 targetSpeakerThresholdSection
             }
         case .accounts:
-            APIKeysView { provider in
-                guard provider.id == APIKeys.gemini.id else { return }
-                refreshVoiceAPIKeyState()
-                if provider.hasKey, appState.voiceRepliesEnabled { Task { await JarvisVoice.shared.prepare() } }
+            settingsGroup("API anahtarları") {
+                APIKeysView { provider in
+                    guard provider.id == APIKeys.gemini.id else { return }
+                    refreshVoiceAPIKeyState()
+                    if provider.hasKey, appState.voiceRepliesEnabled { Task { await JarvisVoice.shared.prepare() } }
+                }
             }
-            Divider()
-            spotifySection
+            settingsGroup("Spotify") {
+                spotifySection
+            }
         case .permissions:
             PermissionsView()
         }
     }
 
-    /// Group by the task the user wants to perform, with consistent native control sizes.
-    private func jarvisSettingsGroup<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
-        VStack(alignment: .leading, spacing: 14) {
+    private func settingsGroup<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 9) {
             Text(loc(title))
-                .font(.headline)
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(Ink.text)
                 .accessibilityAddTraits(.isHeader)
-            content()
+            VStack(alignment: .leading, spacing: 12) {
+                content()
+            }
+            .font(.body)
+            .controlSize(.regular)
+            .settingsSurface()
         }
-        .font(.body)
-        .controlSize(.regular)
-    }
-
-    /// Everyday settings: larger text and controls, at the top of the page.
-    private func primaryGroup<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
-        VStack(alignment: .leading, spacing: 22) {
-            content()
-        }
-        .font(.title3)
-        .controlSize(.large)
-    }
-
-    /// Less used settings: smaller text and controls.
-    private func secondaryGroup<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
-        VStack(alignment: .leading, spacing: 14) {
-            content()
-        }
-        .font(.callout)
-        .controlSize(.small)
     }
 
     /// Fine-tuning, folded away under "Gelişmiş" at the bottom of the page.
@@ -350,56 +363,33 @@ struct SettingsView: View {
                 .font(.callout.weight(.semibold))
                 .foregroundStyle(.secondary)
         }
-        .padding(.top, 4)
+        .settingsSurface()
     }
 
     private var languageSection: some View {
         @Bindable var appState = appState
+        let locale = Locale(identifier: InterfaceLanguage.launched)
+        let languages = ["en", "es", "fr", "de", "hi", "te", "ta", "kn", "ml", "bn", "mr", "gu", "ur", "pa",
+                         "ja", "zh", "ko", "ru", "pt", "ar", "it", "nl", "tr", "pl", "th", "vi", "id", "uk", "sv"]
         return VStack(alignment: .leading, spacing: 6) {
-        HStack {
-        Label("Yazıya dökme dili", systemImage: "globe")
-        Spacer()
-        Picker("", selection: $appState.language) {
-            Text("Auto-detect").tag("")
-            Text("English").tag("en")
-            Text("Spanish").tag("es")
-            Text("French").tag("fr")
-            Text("German").tag("de")
-            Text("Hindi").tag("hi")
-            Text("Telugu").tag("te")
-            Text("Tamil").tag("ta")
-            Text("Kannada").tag("kn")
-            Text("Malayalam").tag("ml")
-            Text("Bengali").tag("bn")
-            Text("Marathi").tag("mr")
-            Text("Gujarati").tag("gu")
-            Text("Urdu").tag("ur")
-            Text("Punjabi").tag("pa")
-            Text("Japanese").tag("ja")
-            Text("Chinese").tag("zh")
-            Text("Korean").tag("ko")
-            Text("Russian").tag("ru")
-            Text("Portuguese").tag("pt")
-            Text("Arabic").tag("ar")
-            Text("Italian").tag("it")
-            Text("Dutch").tag("nl")
-            Text("Turkish").tag("tr")
-            Text("Polish").tag("pl")
-            Text("Thai").tag("th")
-            Text("Vietnamese").tag("vi")
-            Text("Indonesian").tag("id")
-            Text("Ukrainian").tag("uk")
-            Text("Swedish").tag("sv")
+            HStack {
+                Label("Yazıya dökme dili", systemImage: "globe")
+                Spacer()
+                Picker("Yazıya dökme dili", selection: $appState.language) {
+                    Text("Otomatik algıla").tag("")
+                    ForEach(languages, id: \.self) { code in
+                        Text(locale.localizedString(forLanguageCode: code) ?? code).tag(code)
+                    }
+                }
+                .labelsHidden()
+                .frame(width: 150, alignment: .trailing)
+            }
+            if appState.language == "en" {
+                Text("Jarvis İngilizce konuşur (Phonon 31m sesi).")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
         }
-        .labelsHidden()
-        .frame(width: 150)
-    }
-        if appState.language == "en" {
-            Text("Jarvis İngilizce konuşur (Phonon 31m sesi).")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-        }
-    }
     }
 
     private var interfaceLanguageSection: some View {
@@ -407,7 +397,7 @@ struct SettingsView: View {
             HStack {
                 Label("Arayüz dili", systemImage: "character.bubble")
                 Spacer()
-                Picker("", selection: Binding(get: { interfaceLanguage }, set: {
+                Picker("Arayüz dili", selection: Binding(get: { interfaceLanguage }, set: {
                     interfaceLanguage = $0
                     InterfaceLanguage.set($0)
                 })) {
@@ -415,7 +405,7 @@ struct SettingsView: View {
                     Text(verbatim: "English").tag("en")
                 }
                 .labelsHidden()
-                .frame(width: 150)
+                .frame(width: 150, alignment: .trailing)
             }
             if interfaceLanguage != InterfaceLanguage.launched {
                 HStack {
@@ -453,18 +443,14 @@ struct SettingsView: View {
             HStack {
                 Label("LLM ile temizleme", systemImage: "sparkles")
                 Spacer()
-                Toggle("", isOn: $appState.llmCleanupEnabled)
+                Toggle("LLM ile temizleme", isOn: $appState.llmCleanupEnabled)
                     .toggleStyle(.switch)
                     .labelsHidden()
             }
             if appState.llmCleanupEnabled {
-                HStack(spacing: 4) {
-                    Text("Yerel model: \(localModelLabel)")
-                    Button("Modeller’de değiştir") { selectedTab = .models }
-                        .buttonStyle(.link)
-                }
-                .font(.caption2)
-                .foregroundStyle(.secondary)
+                Text("Yerel model: \(localModelLabel)")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
                 if !appState.cleanupAvailable {
                     OllamaModelInstallRow()
                 }
@@ -475,7 +461,13 @@ struct SettingsView: View {
     private var textFormattingSection: some View {
         @Bindable var appState = appState
         return VStack(alignment: .leading, spacing: 6) {
-            Toggle("Türkçe sayı ve tarih biçimlendirme (Damga)", isOn: $appState.damgaEnabled)
+            HStack {
+                Text("Türkçe sayı ve tarih biçimlendirme (Damga)")
+                Spacer()
+                Toggle("Türkçe sayı ve tarih biçimlendirme (Damga)", isOn: $appState.damgaEnabled)
+                    .toggleStyle(.switch)
+                    .labelsHidden()
+            }
             Text("“Yüz elli lira” → “150 TL”. Sayı, tarih, saat ve iletişim bilgilerini biçimlendirir.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
@@ -484,7 +476,14 @@ struct SettingsView: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
-            Toggle("Gülmeyi random'a çevir", isOn: $appState.laughterToRandomEnabled)
+            Divider().padding(.vertical, 6)
+            HStack {
+                Text("Gülmeyi rastgele harflere çevir")
+                Spacer()
+                Toggle("Gülmeyi rastgele harflere çevir", isOn: $appState.laughterToRandomEnabled)
+                    .toggleStyle(.switch)
+                    .labelsHidden()
+            }
             Text("“Ha ha ha” gibi gülmeleri “asdfghjk” gibi rastgele harflere çevirir.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
@@ -530,7 +529,7 @@ struct SettingsView: View {
             .disabled(appState.recordingState != .idle || appState.bypassAudioProcessing)
 
             Text(loc(deepFilterSettingDescription))
-                .font(.caption2)
+                .font(.caption)
                 .foregroundStyle(.secondary)
         }
     }
@@ -592,12 +591,12 @@ struct SettingsView: View {
                     }
                 }
                 .labelsHidden()
-                .frame(width: 280)
+                .frame(width: 280, alignment: .trailing)
                 .disabled(switching)
             }
 
             Text("☁️ = seçince indirilir.")
-                .font(.caption2)
+                .font(.caption)
                 .foregroundStyle(.secondary)
 
         }
@@ -655,13 +654,13 @@ struct SettingsView: View {
                         Text("Yorumlayıcı: \(approval.pythonPath ?? "çözümlenemedi / reddedildi")")
                         Text("Bridge: \(approval.bridgePath ?? "çözümlenemedi / reddedildi")")
                     }
-                    .font(.caption2)
+                    .font(.caption)
                     .foregroundStyle(.secondary)
                     .textSelection(.enabled)
 
                     if isResolved {
                         Text("Onaylarsanız bu yorumlayıcı Jarvis'in mikrofon ve erişilebilirlik izinleriyle çalışır.")
-                            .font(.caption2)
+                            .font(.caption)
                             .foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
 
@@ -672,7 +671,7 @@ struct SettingsView: View {
                         .font(.caption)
                     } else {
                         Text("Güvenlik kontrolünden geçemediği için çalıştırılamaz. Ayrıntı: /tmp/jarvis.log")
-                            .font(.caption2)
+                            .font(.caption)
                             .foregroundStyle(.red)
                             .fixedSize(horizontal: false, vertical: true)
                     }
@@ -689,7 +688,7 @@ struct SettingsView: View {
             ForEach(ids, id: \.self) { id in
                 HStack {
                     Text("\(id): çalıştırılmasına izin verildi")
-                        .font(.caption2)
+                        .font(.caption)
                         .foregroundStyle(.secondary)
                     Spacer()
                     Button("İzni kaldır") {
@@ -697,7 +696,7 @@ struct SettingsView: View {
                         providerApprovalRefreshToken = UUID()
                     }
                     .buttonStyle(.plain)
-                    .font(.caption2)
+                    .font(.caption)
                     .foregroundStyle(.red)
                 }
             }
@@ -716,10 +715,10 @@ struct SettingsView: View {
                     if index < appState.inputPriority.count - 1 { Divider() }
                 }
             }
-            .background(RoundedRectangle(cornerRadius: 6).fill(Color.primary.opacity(0.04)))
+            .background(Ink.fill, in: RoundedRectangle(cornerRadius: 8))
             .padding(.leading, 22)
             Text("Bağlı olan en üstteki mikrofon kaydeder.")
-                .font(.caption2)
+                .font(.caption)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.leading, 22)
@@ -730,7 +729,7 @@ struct SettingsView: View {
                         .font(.system(size: 10))
                         .foregroundStyle(.orange)
                     Text("Kulaklık mikrofonu kullanılırken kulaklık sesi düşük kaliteye geçer.")
-                        .font(.caption2)
+                        .font(.caption)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -750,7 +749,7 @@ struct SettingsView: View {
                     appState.refreshInputDevices()
                 }
             Text("Bluetooth kulaklık bağlanınca da giriş Mac mikrofonunda kalır, kulaklık sesi yüksek kalitede çalar.")
-                .font(.caption2)
+                .font(.caption)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
         }
@@ -771,11 +770,11 @@ struct SettingsView: View {
                 .lineLimit(1)
             if inUse {
                 Text("kullanılıyor")
-                    .font(.caption2)
+                    .font(.caption)
                     .foregroundStyle(.green)
             } else if !connected {
                 Text("bağlı değil")
-                    .font(.caption2)
+                    .font(.caption)
                     .foregroundStyle(.secondary)
             }
             Spacer()
@@ -798,7 +797,7 @@ struct SettingsView: View {
         .font(.callout)
         .opacity(connected ? 1 : 0.5)
         .padding(.horizontal, 8)
-        .padding(.vertical, 5)
+        .padding(.vertical, 8)
     }
 
     // MARK: - Audio Ducking Section
@@ -809,7 +808,7 @@ struct SettingsView: View {
             HStack {
                 Label("Kayıtta medyayı duraklat", systemImage: "pause.circle")
                 Spacer()
-                Toggle("", isOn: $appState.audioDuckingEnabled)
+                Toggle("Kayıtta medyayı duraklat", isOn: $appState.audioDuckingEnabled)
                     .toggleStyle(.switch)
                     .labelsHidden()
             }
@@ -843,11 +842,11 @@ struct SettingsView: View {
                 }
             } else {
                 Text(loc(appState.wakeWordStatus))
-                    .font(.caption2)
+                    .font(.caption)
                     .foregroundStyle(.secondary)
             }
             Text("“Jarvis”, “Hey Jarvis” ya da “Selam Jarvis” deyince dinler. İmleç bir yazı alanındaysa oraya yazar, değilse cevap verir. “Buraya yaz…” ya da “Bana cevap ver…” diyerek seçebilirsiniz.")
-                .font(.caption2)
+                .font(.caption)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
             HStack(spacing: 6) {
@@ -857,7 +856,7 @@ struct SettingsView: View {
                 Button("Sesim'de değiştir") { selectedTab = .voice }
                     .buttonStyle(.link)
             }
-            .font(.caption2)
+            .font(.caption)
             .foregroundStyle(.secondary)
         }
     }
@@ -874,7 +873,7 @@ struct SettingsView: View {
                         .labelsHidden()
                 }
                 Text("Mac kilitliyken Jarvis'in uyanık olup olmadığını gösterir.")
-                    .font(.caption2)
+                    .font(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -917,7 +916,7 @@ struct SettingsView: View {
                         Text("Şarjdayken ekran kapalı olsa da “Jarvis”i dinler ve Mac'i uykuya geçirmez. “Ekranı aç” deyince ekran açılır.")
                     }
                 }
-                    .font(.caption2)
+                    .font(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -937,7 +936,7 @@ struct SettingsView: View {
                         .labelsHidden()
                 }
                 Text("“Jarvis” dinlemesi açıkken Claude Code bir işlem için izin isteyince soruyu sesli okur. “Evet”, “her zaman” ya da “hayır, …” diyebilirsiniz; cevap vermezseniz karar Claude'un penceresinde kalır.")
-                    .font(.caption2)
+                    .font(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -952,7 +951,7 @@ struct SettingsView: View {
                         .labelsHidden()
                 }
                 Text("WhatsApp'tan mesaj gelince altta kimden kaç mesaj geldiğini gösterir.")
-                    .font(.caption2)
+                    .font(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -983,12 +982,12 @@ struct SettingsView: View {
                              help: "Bu puanın üstünde “Jarvis” hiç doğrulanmadan uyanır. Düşürürseniz daha hızlı uyanır ama yanlış uyanma artar.")
                 if wakeWordCandidateThreshold >= wakeWordThreshold {
                     Label("Aday eşiği doğrudan uyanma eşiğinden düşük olmalı.", systemImage: "exclamationmark.triangle.fill")
-                        .font(.caption2)
+                        .font(.caption)
                         .foregroundStyle(.orange)
                 }
                 if wakeWordConfirmedScore < wakeWordThreshold {
                     Label("Doğrulamasız uyanma eşiği doğrudan uyanma eşiğinden düşük olmamalı; şu an her doğrudan uyanma doğrulamasız geçer.", systemImage: "exclamationmark.triangle.fill")
-                        .font(.caption2)
+                        .font(.caption)
                         .foregroundStyle(.orange)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -1009,10 +1008,10 @@ struct SettingsView: View {
                     }
                 }
                 .labelsHidden()
-                .frame(width: 260)
+                .frame(width: 260, alignment: .trailing)
             }
             Text("Metin temizleme, yerel sohbet, çeviri, hatırlatıcılar, Spotify ve karar motoru bu modeli kullanır.")
-                .font(.caption2)
+                .font(.caption)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
             if !appState.cleanupAvailable {
@@ -1031,7 +1030,7 @@ struct SettingsView: View {
             HStack {
                 Label("Oturum açılışında başlat", systemImage: "power")
                 Spacer()
-                Toggle("", isOn: $appState.launchAtLogin)
+                Toggle("Oturum açılışında başlat", isOn: $appState.launchAtLogin)
                     .toggleStyle(.switch)
                     .labelsHidden()
             }
@@ -1078,7 +1077,7 @@ struct SettingsView: View {
                     }
                 }
                 .labelsHidden()
-                .frame(width: 260)
+                .frame(width: 260, alignment: .trailing)
             }
             Text("Jarvis çağrısı, Spotify komutları ve onaylar için karar verir.")
                 .font(.caption)
@@ -1127,7 +1126,7 @@ struct SettingsView: View {
                         }
                     }
                     .labelsHidden()
-                    .frame(width: 280)
+                    .frame(width: 280, alignment: .trailing)
                 }
             }
             if voiceProvider.needsAPIKey && !voiceAPIKeyStored {
@@ -1162,7 +1161,7 @@ struct SettingsView: View {
                     }
                 }
                 .labelsHidden()
-                .frame(width: 280)
+                .frame(width: 280, alignment: .trailing)
             }
             if voiceProvider.models.count > 1 {
                 HStack {
@@ -1175,10 +1174,10 @@ struct SettingsView: View {
                         }
                     }
                     .labelsHidden()
-                    .frame(width: 280)
+                    .frame(width: 280, alignment: .trailing)
                 }
                 Text(loc(voiceProvider.model(id: appState.voiceModelID).detail))
-                    .font(.caption2)
+                    .font(.caption)
                     .foregroundStyle(.secondary)
             }
             Text(voiceProvider.needsAPIKey ? "İnternet bağlantısı ve API anahtarı kullanır." : "Bu Mac’te çalışır. Kurulumdan sonra internet gerekmez.")
@@ -1216,7 +1215,7 @@ struct SettingsView: View {
             }
         }
         .controlSize(.small)
-        .font(.caption2)
+        .font(.caption)
     }
 
     private func startSentenceTest() {
@@ -1264,7 +1263,7 @@ struct SettingsView: View {
                     .frame(width: 36, alignment: .trailing)
             }
             Text(loc(help))
-                .font(.caption2)
+                .font(.caption)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
         }
@@ -1278,7 +1277,7 @@ struct SettingsView: View {
             HStack {
                 Label("Yalnızca Benim Sesim", systemImage: "person.wave.2")
                 Spacer()
-                Toggle("", isOn: $appState.targetSpeakerEnabled)
+                Toggle("Yalnızca Benim Sesim", isOn: $appState.targetSpeakerEnabled)
                     .toggleStyle(.switch)
                     .labelsHidden()
                     .disabled(!appState.hasTargetSpeakerProfile && !appState.targetSpeakerEnabled)
@@ -1301,7 +1300,7 @@ struct SettingsView: View {
                 if appState.targetSpeakerSampleIsRecording, !appState.targetSpeakerSampleReadingText.isEmpty {
                     VStack(alignment: .leading, spacing: 4) {
                         Text("Sesli oku:")
-                            .font(.caption2)
+                            .font(.caption)
                             .foregroundStyle(.secondary)
                         Text(appState.targetSpeakerSampleReadingText)
                             .font(.callout)
@@ -1341,7 +1340,7 @@ struct SettingsView: View {
                             appState.undoLastConfirmedTargetSpeakerAppend()
                         }
                         .buttonStyle(.plain)
-                        .font(.caption2)
+                        .font(.caption)
                         .foregroundStyle(.orange)
                     }
                 }
@@ -1361,7 +1360,7 @@ struct SettingsView: View {
             .labelsHidden()
             .disabled(!appState.targetSpeakerEnabled)
             Text(loc(appState.targetSpeakerScope.detail))
-                .font(.caption2)
+                .font(.caption)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
         }
@@ -1420,12 +1419,12 @@ struct SettingsView: View {
                 Spacer()
                 if !connected {
                     Text("bağlı değil")
-                        .font(.caption2)
+                        .font(.caption)
                         .foregroundStyle(.secondary)
                 }
             }
             Text(loc(status) + (stored ? " · \(appState.targetSpeakerProfile(for: mic)?.embeddings.count ?? 0) örnek" : ""))
-                .font(.caption2)
+                .font(.caption)
                 .foregroundStyle(.secondary)
                 .lineLimit(2)
             if let lowScore {
@@ -1434,7 +1433,7 @@ struct SettingsView: View {
                         .font(.system(size: 10))
                         .foregroundStyle(.orange)
                     Text("Bu profil düşük ses eşleşmesiyle (\(String(format: "%.2f", lowScore))) kaydedildi; sesin tanınmayabilir ya da başkalarının sesi geçebilir. Sessiz bir ortamda yeniden kaydetmek daha iyi sonuç verir.")
-                        .font(.caption2)
+                        .font(.caption)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -1463,7 +1462,7 @@ struct SettingsView: View {
            AppState.targetSpeakerEnrollmentReadingTexts.indices.contains(appState.targetSpeakerEnrollmentStep) {
             VStack(alignment: .leading, spacing: 4) {
                 Text("Sesli oku:")
-                    .font(.caption2)
+                    .font(.caption)
                     .foregroundStyle(.secondary)
                 Text(AppState.targetSpeakerEnrollmentReadingTexts[appState.targetSpeakerEnrollmentStep])
                     .font(.callout)
@@ -1481,7 +1480,7 @@ struct SettingsView: View {
         }
         if !appState.targetSpeakerPreparationMessage.isEmpty {
             Text(loc(appState.targetSpeakerPreparationMessage))
-                .font(.caption2)
+                .font(.caption)
                 .foregroundStyle(.secondary)
         }
     }
@@ -1550,10 +1549,6 @@ struct SettingsView: View {
 
     private var spotifySection: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("Spotify")
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(.secondary)
-
             HStack {
                 Text("Client ID")
                     .font(.caption)
@@ -1631,7 +1626,7 @@ struct SettingsView: View {
         HStack(spacing: 8) {
             if spotifyConnected {
                 Label("Bağlı", systemImage: "checkmark.circle.fill")
-                    .font(.caption2)
+                    .font(.caption)
                     .foregroundStyle(.green)
                 Spacer()
                 Button("Bağlantıyı kaldır") {
@@ -1672,12 +1667,12 @@ struct SettingsView: View {
                 ProgressView()
                     .controlSize(.small)
                 Text("Tarayıcıda Spotify girişini tamamlayın...")
-                    .font(.caption2)
+                    .font(.caption)
                     .foregroundStyle(.secondary)
             }
         case .failure(let message):
             Label(message, systemImage: "xmark.circle.fill")
-                .font(.caption2)
+                .font(.caption)
                 .foregroundStyle(.red)
                 .lineLimit(2)
         }
@@ -1693,11 +1688,11 @@ struct SettingsView: View {
                 .controlSize(.small)
         case .success:
             Label("Bağlandı", systemImage: "checkmark.circle.fill")
-                .font(.caption2)
+                .font(.caption)
                 .foregroundStyle(.green)
         case .failure(let message):
             Label(message, systemImage: "xmark.circle.fill")
-                .font(.caption2)
+                .font(.caption)
                 .foregroundStyle(.red)
                 .lineLimit(2)
         }
@@ -1809,8 +1804,7 @@ struct SettingsView: View {
         return VStack(alignment: .leading, spacing: 8) {
             HStack {
                 Text("Düzeltmeleri öğren")
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(.secondary)
+                    .font(.body.weight(.medium))
                 Spacer()
                 Toggle("", isOn: Binding(
                     get: { store.learningEnabled },
@@ -1823,8 +1817,8 @@ struct SettingsView: View {
 
             if store.learningEnabled {
                 Text("Düzenledikten sonra ⌥⇧C ile düzeltmeleri hemen onaya gönderin.")
-                    .font(.caption2)
-                    .foregroundStyle(.tertiary)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
                 correctionCheckpointsSection
             }
         }
@@ -1855,12 +1849,12 @@ struct SettingsView: View {
             }
 
             Text("Yapıştırdıktan sonra düzeltmelerinize bakılan saniyeler.")
-                .font(.caption2)
-                .foregroundStyle(.tertiary)
+                .font(.caption)
+                .foregroundStyle(.secondary)
 
             if let warning = checkpointsWarning {
                 Text(warning)
-                    .font(.caption2)
+                    .font(.caption)
                     .foregroundStyle(.red)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -1937,12 +1931,13 @@ struct CorrectionsManagementView<Settings: View>: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             header
-                .padding(.horizontal, 24)
-                .padding(.top, 16)
-                .padding(.bottom, 14)
+                .padding(.horizontal, 28)
+                .padding(.top, 14)
+                .padding(.bottom, 18)
 
             settings
-                .padding(.horizontal, 24)
+                .settingsSurface()
+                .padding(.horizontal, 28)
                 .padding(.bottom, 12)
 
             HStack(spacing: 8) {
@@ -1973,7 +1968,9 @@ struct CorrectionsManagementView<Settings: View>: View {
 
             Divider()
             manualAddSection
-                .padding(16)
+                .padding(.horizontal, 24)
+                .padding(.vertical, 14)
+                .background(Ink.sidebar)
         }
         .frame(minWidth: 520, minHeight: 420)
         .confirmationDialog(
@@ -1997,11 +1994,11 @@ struct CorrectionsManagementView<Settings: View>: View {
     }
 
     private var header: some View {
-        HStack(alignment: .top, spacing: 16) {
-            VStack(alignment: .leading, spacing: 6) {
-                Text("Düzeltmeler")
-                    .font(.title2.weight(.semibold))
-            }
+        HStack(spacing: 16) {
+            Text("Düzeltmeler")
+                .font(Ink.title)
+                .foregroundStyle(Ink.text)
+                .accessibilityAddTraits(.isHeader)
             Spacer(minLength: 0)
             Label(pendingCount == 0 ? "Bekleyen yok" : "\(pendingCount) bekliyor",
                   systemImage: pendingCount == 0 ? "checkmark.circle" : "clock")
@@ -2035,8 +2032,8 @@ struct CorrectionsManagementView<Settings: View>: View {
             .font(.caption.weight(isSelected ? .semibold : .regular))
             .frame(maxWidth: .infinity)
             .padding(.vertical, 7)
-            .background(isSelected ? Color.accentColor.opacity(0.12) : Color.clear,
-                        in: RoundedRectangle(cornerRadius: 6))
+            .background(isSelected ? Ink.fill : .clear, in: RoundedRectangle(cornerRadius: 7))
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityLabel("\(option.title): \(count)")
@@ -2078,7 +2075,7 @@ struct CorrectionsManagementView<Settings: View>: View {
                         .foregroundStyle(.secondary)
                         .strikethrough()
                     Image(systemName: "arrow.right")
-                        .font(.caption2)
+                        .font(.caption)
                         .foregroundStyle(.secondary)
                     Text(record.right)
                         .fontWeight(.medium)
@@ -2087,7 +2084,7 @@ struct CorrectionsManagementView<Settings: View>: View {
                 .lineLimit(2)
                 .help("\(record.wrong) → \(record.right)")
                 Text("\(record.count) gözlem · \(record.appliedCount) uygulama")
-                    .font(.caption2)
+                    .font(.caption)
                     .foregroundStyle(.secondary)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -2205,5 +2202,16 @@ struct CorrectionsManagementView<Settings: View>: View {
         case .active: .green
         case .disabled: .secondary
         }
+    }
+}
+
+extension View {
+    func settingsSurface(padding: CGFloat = 16) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
+        return self
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(padding)
+            .background(Color(nsColor: Ink.dynamic(light: 0xFFFFFF, dark: 0x2E2E2E)), in: shape)
+            .overlay(shape.strokeBorder(Ink.hairline, lineWidth: 1).allowsHitTesting(false))
     }
 }

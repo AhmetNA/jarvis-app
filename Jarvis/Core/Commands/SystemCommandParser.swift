@@ -111,6 +111,7 @@ enum BrowserAction: Equatable, Sendable {
     case youtubeMore
     /// "İkinciyi aç": a video of the list just read, counted from its top; 0 = the last one read.
     case youtubePick(Int)
+    case youtubeClarify
     /// Try the visible page before falling back to a YouTube search.
     case youtubeTitle(String)
 }
@@ -195,7 +196,7 @@ enum SystemCommandParser {
         cleaned = cleaned.replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression)
             .trimmingCharacters(in: .whitespaces)
         guard !cleaned.isEmpty else { return nil }
-        if matches(cleaned, #"^(?:(?:beni )?dinlemeyi (?:bırak|bırakır mısın|kapat|kapatır mısın|durdur|kes)|(?:beni )?dinleme|mikrofonu (?:kapat|kapatır mısın|kapa|sustur)|(?:sesle (?:başlatmayı|uyandırmayı)|sesli uyandırmayı|hey jarvis(?: ile)? uyandırmayı) (?:kapat|kapatır mısın|devre dışı bırak))(?: lütfen)?$"#) {
+        if matches(cleaned, #"^(?:(?:(?:beni|sesi|sesli) )?dinlemeyi (?:bırak|bırakır mısın|kapat|kapatır mısın|durdur|kes)|(?:beni )?dinleme|mikrofonu (?:kapat|kapatır mısın|kapa|sustur)|(?:sesle (?:başlatmayı|uyandırmayı)|sesli uyandırmayı|hey jarvis(?: ile)? uyandırmayı) (?:kapat|kapatır mısın|devre dışı bırak))(?: lütfen)?$"#) {
             return .disableWakeWord
         }
         if isDeveloperMode(cleaned) { return .scene(developerScene) }

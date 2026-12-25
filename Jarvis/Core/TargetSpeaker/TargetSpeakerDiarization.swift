@@ -652,20 +652,18 @@ private actor FluidAudioTargetSpeakerDiarizationRuntime {
             while windowStart + windowLength <= runEnd {
                 let samples = Array(audioData[windowStart..<(windowStart + windowLength)])
                 if let embedding = try? embeddingDiarizer.extractSpeakerEmbedding(from: samples),
-                   let score = bestProfileSimilarity(embedding, profile: profile),
-                   score.isFinite
+                   embedding.allSatisfy(\.isFinite)
                 {
-                    scoresBySlot[run.speakerSlot, default: []].append(score)
+                    scoresBySlot[run.speakerSlot, default: []].append(TargetSpeakerFilter.profileSimilarity(embedding, profile: profile))
                 }
                 windowStart += hop
             }
             if runEnd - runStart < windowLength {
                 let samples = Array(audioData[runStart..<runEnd])
                 if let embedding = try? embeddingDiarizer.extractSpeakerEmbedding(from: samples),
-                   let score = bestProfileSimilarity(embedding, profile: profile),
-                   score.isFinite
+                   embedding.allSatisfy(\.isFinite)
                 {
-                    scoresBySlot[run.speakerSlot, default: []].append(score)
+                    scoresBySlot[run.speakerSlot, default: []].append(TargetSpeakerFilter.profileSimilarity(embedding, profile: profile))
                 }
             }
         }
@@ -790,14 +788,14 @@ private actor FluidAudioTargetSpeakerDiarizationRuntime {
 
             let samples = Array(audioData[sampleStart..<sampleEnd])
             guard let embedding = try? embeddingDiarizer.extractSpeakerEmbedding(from: samples),
-                  let score = bestProfileSimilarity(embedding, profile: profile),
-                  score.isFinite
+                  embedding.allSatisfy(\.isFinite)
             else {
                 uncertainWords.append(word)
                 noteDropped(word, "uncertain(embeddingUnavailable)")
                 continue
             }
 
+            let score = TargetSpeakerFilter.profileSimilarity(embedding, profile: profile)
             if score >= configuration.wordSimilarityThreshold {
                 acceptedWords.append(word)
             } else if score >= configuration.wordUncertainFloor {
@@ -827,26 +825,4 @@ private actor FluidAudioTargetSpeakerDiarizationRuntime {
             uncertainWords: uncertainWords
         )
     }
-
-    private func bestProfileSimilarity(
-        _ embedding: [Float],
-        profile: TargetSpeakerProfile
-    ) -> Float? {
-        profile.embeddings.map { cosineSimilarity(embedding, $0) }.max()
-    }
-
-    private func cosineSimilarity(_ lhs: [Float], _ rhs: [Float]) -> Float {
-        guard lhs.count == rhs.count, !lhs.isEmpty else { return -.greatestFiniteMagnitude }
-        var dot: Float = 0
-        var lhsNorm: Float = 0
-        var rhsNorm: Float = 0
-        for index in lhs.indices {
-            dot += lhs[index] * rhs[index]
-            lhsNorm += lhs[index] * lhs[index]
-            rhsNorm += rhs[index] * rhs[index]
-        }
-        guard lhsNorm > 0, rhsNorm > 0 else { return -.greatestFiniteMagnitude }
-        return dot / (sqrt(lhsNorm) * sqrt(rhsNorm))
-    }
-
 }

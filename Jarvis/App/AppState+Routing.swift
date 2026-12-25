@@ -253,6 +253,7 @@ extension AppState {
                 retainConfirmation(
                     candidate: candidate,
                     text: rawCandidateText,
+                    dictationStart: session.dictationStart,
                     pasteContext: session.pasteContext,
                     targetApp: session.targetApp,
                     mic: session.targetSpeakerMic
@@ -770,9 +771,16 @@ extension AppState {
                 switch route { case .command, .commands: true; default: false }
             }
             if !isCommand, let domain = session.commandFollowUpDomain,
-               let fix = CommandFollowUp.resolve(trimmed, after: domain, listed: YouTubeList.listed) {
+               let fix = CommandFollowUp.resolve(trimmed, after: domain, listed: YouTubeList.listed, offset: YouTubeList.offset) {
                 owLog("[FollowUp] '\(trimmed)' after a \(domain.rawValue) command → \(fix)")
                 route = .command(fix)
+            }
+            // A complete "… videosunu aç" already has a route and skips the bare-answer resolver.
+            if session.commandFollowUpDomain == .youtubeList || session.commandFollowUpDomain == .youtubeClarification,
+               case .command(.system(.browser(.youtubeTitle(let title)))) = route,
+               let action = YouTubeList.channelAction(title, in: YouTubeList.listed.dropFirst(YouTubeList.offset).prefix(YouTubeList.pageSize)) {
+                owLog("[FollowUp] Channel in the spoken list → \(action)")
+                route = .command(.system(.browser(action)))
             }
             switch route {
             // Spotify asks the models ("biraz rock bir şey aç"); its dictation and chat
@@ -1337,6 +1345,9 @@ extension AppState {
            let sent = await ClaudeSessionNavigator.sendInBackground(target, window: conversation.window, text: initialText) {
             // Once Send was pressed there is no retry: it could post the message twice.
             watchesScreen = false
+            if sent {
+                dictationUsage.record(initialText, outcome: .pastedVerified, startedAt: session.dictationStart)
+            }
             noteBackgroundSend(run, sent: sent)
             return sent
         }
@@ -1453,6 +1464,9 @@ extension AppState {
                 session.latency.record(.paste, since: pasteStartedAt, detail: "\(outcome)")
                 session.latency.markOutput("\(outcome)")
                 owLog("[Result] Paste into \(targetApp?.bundleIdentifier ?? "unknown"): \(outcome) — '\(initialText)'")
+                if !finished {
+                    self.dictationUsage.record(initialText, outcome: outcome, startedAt: session.dictationStart)
+                }
                 switch outcome {
                 case .pastedVerified where send, .pastedUnverified where send:
                     self.lastInjectedText = ""
@@ -1632,7 +1646,8 @@ extension AppState {
         // The Mac stops listening after sleep / lock; a scene is a whole setup, and a
         // reading talks on for minutes.
         if run.conversationContinuationApp == nil, scene == nil, !startsReading, !ran.isEmpty, !ran.contains(where: \.endsSession) {
-            run.commandFollowUp = .some(ran.reversed().lazy.compactMap(CommandFollowUp.domain(of:)).first)
+            let domain = ran.reversed().lazy.compactMap(CommandFollowUp.domain(of:)).first
+            run.commandFollowUp = .some(statuses.last == YouTubeList.askWhich ? .youtubeClarification : domain)
         }
         if session.isVoiceCommand { await speakAfterCommand(run, self.jarvisReply.combined(replies), shownOnScreen: !summary.isEmpty) }
         if startsReading {

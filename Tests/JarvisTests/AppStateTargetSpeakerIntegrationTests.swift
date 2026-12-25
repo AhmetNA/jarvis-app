@@ -186,10 +186,101 @@ final class AppStateTargetSpeakerIntegrationTests: XCTestCase {
         XCTAssertFalse(appState.lastTranscription.isEmpty)
     }
 
-    /// 26 Sep 2026: "Hey Jarvis, sesi %100 yap" matched the voice at the wake word, then the
-    /// recording's single coherent voice scored just under the threshold and the command waited
-    /// for a "Bu benim sesimdi" tap. After a wake-time match that voice now counts as the user.
-    func testSingleUncertainSpeakerIsAcceptedAfterWakeWordMatchedTheVoice() async throws {
+    func testShortVoiceCommandRequiresItsOwnMatchEvenAfterVerifiedWake() async throws {
+        let owner: [Float] = [1] + Array(repeating: 0, count: 255)
+        let other: [Float] = [0, 1] + Array(repeating: 0, count: 254)
+        let profile = try TargetSpeakerProfile(
+            modelIdentifier: FluidAudioTargetSpeakerModel.identifier, embeddings: [owner, owner, other]
+        )
+        let segment = CompletedAudioSegment(
+            samples: Array(repeating: 0.2, count: 3 * TargetSpeakerFilterConfiguration.vadFrameSamples),
+            overlapSampleCount: 0
+        )
+        for (verified, command, shouldPass) in [(false, other, false), (false, owner, true), (true, other, false), (true, owner, true)] {
+            let whisper = RecordingWhisperService()
+            let app = AppState(
+                profileStore: InMemoryTargetSpeakerProfileStore(),
+                targetSpeakerModel: ScriptedWindowSpeakerModel(voiceFrames: [true, true, true], embeddings: [command]),
+                transcriptionService: whisper
+            )
+            let session = RecordingTranscriptionSession(
+                id: 23, targetApp: nil, targetSpeakerEnabled: true, targetSpeakerProfile: profile
+            )
+            session.trigger = .wakeWord
+            session.wakeSpeakerVerified = verified
+            session.mediaWasPlaying = true
+            session.enqueue(segment)
+            await app.transcribeStreamingSegment(segment, session: session)
+            XCTAssertEqual(whisper.requests.count, shouldPass ? 1 : 0)
+            XCTAssertEqual(session.acceptedTargetSpeechSamples > 0, shouldPass)
+            XCTAssertEqual(!session.segmentTexts.isEmpty, shouldPass)
+            XCTAssertTrue(session.playbackCommandTexts.isEmpty)
+        }
+    }
+
+    func testVerifiedWakeCannotAuthorizeAnotherSpeakerInQuietFollowUpsOrConfirmations() async throws {
+        let whisper = RecordingWhisperService()
+        let app = AppState(profileStore: InMemoryTargetSpeakerProfileStore(),
+                           targetSpeakerModel: IntegrationSpeakerModel(), transcriptionService: whisper)
+        let profile = try TargetSpeakerProfile(
+            modelIdentifier: FluidAudioTargetSpeakerModel.identifier,
+            embeddings: [[0, 1] + Array(repeating: 0, count: 254)]
+        )
+        let segment = CompletedAudioSegment(samples: Array(repeating: 0.2, count: 12_000), overlapSampleCount: 0)
+        for trigger in [RecordingTrigger.wakeWord, .followUp, .confirmation, .jarvisKey] {
+            let session = RecordingTranscriptionSession(
+                id: 26, targetApp: nil, targetSpeakerEnabled: true, targetSpeakerProfile: profile
+            )
+            session.trigger = trigger
+            session.wakeSpeakerVerified = true
+            session.enqueue(segment)
+            await app.transcribeStreamingSegment(segment, session: session)
+            XCTAssertTrue(whisper.requests.isEmpty, "\(trigger)")
+            XCTAssertTrue(session.segmentTexts.isEmpty, "\(trigger)")
+            XCTAssertTrue(session.unmatchedSegmentTexts.isEmpty, "\(trigger)")
+        }
+    }
+
+    func testPlaybackCannotRescueRejectedSpeechEvenAfterVerifiedWake() async throws {
+        let whisper = RecordingWhisperService()
+        let app = AppState(profileStore: InMemoryTargetSpeakerProfileStore(),
+                           targetSpeakerModel: IntegrationSpeakerModel(), transcriptionService: whisper)
+        let profile = try TargetSpeakerProfile(
+            modelIdentifier: FluidAudioTargetSpeakerModel.identifier,
+            embeddings: [[0, 1] + Array(repeating: 0, count: 254)]
+        )
+        let segment = CompletedAudioSegment(samples: Array(repeating: 0.2, count: 32_000), overlapSampleCount: 0)
+        for verified in [false, true] {
+            let session = RecordingTranscriptionSession(
+                id: 25, targetApp: nil, targetSpeakerEnabled: true, targetSpeakerProfile: profile
+            )
+            session.trigger = .wakeWord
+            session.mediaWasPlaying = true
+            session.wakeSpeakerVerified = verified
+            session.enqueue(segment)
+            await app.transcribeStreamingSegment(segment, session: session)
+            XCTAssertTrue(session.playbackCommandTexts.isEmpty)
+            XCTAssertTrue(whisper.requests.isEmpty)
+            XCTAssertTrue(session.segmentTexts.isEmpty)
+        }
+    }
+
+    func testUnverifiedWakeCannotUseDictationFallbackOnMissingProfile() async {
+        let whisper = RecordingWhisperService()
+        let app = AppState(profileStore: InMemoryTargetSpeakerProfileStore(), transcriptionService: whisper)
+        let session = RecordingTranscriptionSession(
+            id: 24, targetApp: nil, targetSpeakerEnabled: true, targetSpeakerProfile: nil
+        )
+        session.trigger = .wakeWord
+        let segment = CompletedAudioSegment(samples: Array(repeating: 0.2, count: 32_000), overlapSampleCount: 0)
+        session.enqueue(segment)
+        await app.transcribeStreamingSegment(segment, session: session)
+        XCTAssertTrue(whisper.requests.isEmpty)
+        XCTAssertTrue(session.segmentTexts.isEmpty)
+        XCTAssertFalse(session.hadFailClosedPassthrough)
+    }
+
+    func testVerifiedWakeTakesBorderlineCommand() async throws {
         let (appState, whisper, session, segment) = try makeUncertainSingleSpeakerSession(verifiedAtWake: true)
         await appState.transcribeStreamingSegment(segment, session: session)
         XCTAssertEqual(whisper.requests.count, 1)
@@ -199,6 +290,7 @@ final class AppStateTargetSpeakerIntegrationTests: XCTestCase {
 
     func testSingleUncertainSpeakerStillWaitsForConfirmationWithoutWakeMatch() async throws {
         let (appState, _, session, segment) = try makeUncertainSingleSpeakerSession(verifiedAtWake: false)
+        session.wakeWordUnheard = true
         await appState.transcribeStreamingSegment(segment, session: session)
         XCTAssertTrue(session.segmentTexts.isEmpty)
         XCTAssertTrue(session.hadSingleSpeakerUncertain)

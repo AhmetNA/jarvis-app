@@ -2,6 +2,27 @@ import XCTest
 @testable import Jarvis
 
 final class RecordingMediaControllerTests: XCTestCase {
+    func testExternalMicNeedsSustainedSpeechBeforePausing() {
+        var speech = MediaPauseSpeechDuration()
+        for _ in 0..<10 {
+            XCTAssertFalse(speech.feed(isSpeech: true, samples: 4_096))
+        }
+        XCTAssertFalse(speech.feed(isSpeech: false, samples: 4_096))
+        XCTAssertTrue(speech.feed(isSpeech: true, samples: 4_096))
+    }
+
+    func testSeparateSpeechRunsDoNotAddUpToAPause() {
+        var speech = MediaPauseSpeechDuration()
+        for _ in 0..<2 {
+            for _ in 0..<6 {
+                XCTAssertFalse(speech.feed(isSpeech: true, samples: 4_096))
+            }
+            for _ in 0..<2 {
+                XCTAssertFalse(speech.feed(isSpeech: false, samples: 4_096))
+            }
+        }
+    }
+
     private final class Transport: RecordingMediaTransport {
         var events: [String] = []
         var nextReceipt: MediaPlaybackSnapshot? = .init(playerID: "Safari/video-1", isPlaying: false)

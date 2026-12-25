@@ -31,7 +31,7 @@ enum YouTubeList {
     nonisolated static var failures: Set<String> { [notFound, noList, outOfRange, noMore, jsOff] }
 
     @MainActor private static var videos: [Video] = []
-    @MainActor private static var offset = 0
+    @MainActor private(set) static var offset = 0
     @MainActor private static var listedAt: Date?
 
     // MARK: - Actions
@@ -140,9 +140,71 @@ enum YouTubeList {
         end tell
         """
 
+    static var askWhich: String { L("Hangi videoyu açayım? Kanalı veya sırayı söyler misin?", "Which video? Please say the channel or number.") }
+
+    // The speaker filter may have rejected the name and kept only its case ending.
+    // Never restore rejected speech or send the suffix to YouTube as a search.
+    static func missingTitle(_ title: String) -> Bool {
+        let tokens = words(title).drop(while: { ["tamam", "evet", "lütfen", "hadi"].contains($0) })
+        guard let first = tokens.first else { return true }
+        return tokens.count == 1 && possessiveEndings.contains(first)
+    }
+
+    private static let possessiveEndings: Set<String> = ["ın", "in", "un", "ün", "nın", "nin", "nun", "nün"]
+
+    /// A single word can identify a channel ("Sabonun" → "Sabo Satranç"). Prefer
+    /// exact words over transcription errors. Equal matches need a number or more words.
+    static func channelAction(_ title: String, in page: ArraySlice<Video>) -> BrowserAction? {
+        func tokens(_ text: String) -> [String] {
+            words(text.lowercased(with: locale)
+                .replacingOccurrences(of: #"['’]"#, with: "", options: .regularExpression)
+                .folding(options: .diacriticInsensitive, locale: locale)
+                .replacingOccurrences(of: "ı", with: "i"))
+        }
+        var query = Array(tokens(title).drop(while: { ["tamam", "evet", "lutfen", "hadi"].contains($0) }))
+        guard !query.isEmpty, !missingTitle(title) else { return nil }
+        let endings = ["nin", "nun", "in", "un", "yi", "yu", "i", "u", "ninkini", "nunkini", "inkini", "unkini"]
+        if query.count > 1, let last = query.last, endings.contains(last) {
+            query.removeLast()
+            query[query.count - 1] += last
+        }
+        guard let heard = query.last else { return nil }
+        let stems = [heard] + endings.compactMap { heard.hasSuffix($0) ? String(heard.dropLast($0.count)) : nil }
+        func rank(_ name: String) -> Int {
+            let channel = tokens(name)
+            guard !channel.isEmpty else { return 0 }
+            if query.count == 1 {
+                if channel.contains(heard), heard.count >= 3 || channel.count == 1 { return 3 }
+                for word in channel where word.count >= 3 && stems.contains(word) { return 2 }
+                for word in channel where word.count >= 4 {
+                    if stems.contains(where: { $0.count >= 4 && $0.first == word.first &&
+                        WakeWordVerifier.editDistance($0, word) == 1 }) { return 1 }
+                }
+                return 0
+            }
+            guard query.count == channel.count, let last = channel.last, stems.contains(last) else { return 0 }
+            if query.dropLast() == channel.dropLast() { return 3 }
+            // "Sabah satrançın" for "Sabo Satranç": require a long, intact second word.
+            return channel.count == 2 && last.count >= 5 && channel[0].count >= 4
+                && query[0].prefix(2) == channel[0].prefix(2)
+                && WakeWordVerifier.editDistance(query[0], channel[0]) <= 2 ? 1 : 0
+        }
+        var best = 0
+        var action: BrowserAction?
+        for index in page.indices {
+            guard let channel = page[index].channel else { continue }
+            let score = rank(channel)
+            guard score > 0, score >= best else { continue }
+            action = score == best ? .youtubeClarify : .youtubePick(index + 1)
+            best = score
+        }
+        return action
+    }
+
     /// Read the live page, including the right-hand recommendations on /watch. Never
     /// choose from the old spoken-list cache: the user may have navigated or scrolled.
     @MainActor static func playTitle(_ title: String) async -> String? {
+        guard !missingTitle(title) else { return askWhich }
         let tab = await Task.detached {
             OSAScriptRunner.run(["-e", BrowserController.youTubeTabScript], timeout: 4)
         }.value
@@ -151,7 +213,21 @@ enum YouTubeList {
         let script = readScript(path: nil, visibleOnly: true)
         let output = await Task.detached { OSAScriptRunner.run(["-e", script], timeout: 4) }.value
         if output == "jsoff" { return jsOff }
-        guard let video = bestMatch(title, in: decode(output ?? "")) else { return nil }
+        let visible = decode(output ?? "")
+        let video: Video
+        switch channelAction(title, in: visible[...]) {
+        case .youtubePick(let number):
+            video = visible[number - 1]
+        case .youtubeClarify:
+            // A number in the answer refers to the current page, not a previous search.
+            videos = visible
+            offset = 0
+            listedAt = Date()
+            return askWhich
+        default:
+            guard let match = bestMatch(title, in: visible) else { return nil }
+            video = match
+        }
         let address = "https://www.youtube.com/watch?v=\(video.id)"
         let result = await Task.detached {
             OSAScriptRunner.run(["-e", replaceTabScript(address)], timeout: 4)
@@ -224,7 +300,7 @@ enum YouTubeList {
               let match = regex.firstMatch(in: raw, range: NSRange(raw.startIndex..., in: raw)),
               let range = Range(match.range(at: 1), in: raw) else { return nil }
         let name = String(raw[range])
-        return bestMatch(name, in: listed) == nil ? nil : name
+        return channelAction(name, in: listed[...]) != nil || bestMatch(name, in: listed) != nil ? name : nil
     }
 
     @MainActor private static var isFresh: Bool {

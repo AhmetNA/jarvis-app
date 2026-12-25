@@ -124,7 +124,9 @@ enum MultiCommandSplitter {
             for i in 0..<(n - 1) {
                 for j in i..<(n - 1) where parsed[i][j] == nil {
                     let group = clean(String(text[ranges[i].lowerBound..<ranges[j].upperBound]))
-                    guard !group.isEmpty else { continue }
+                    // "Tamam, Sabo'nun videoyu aç": a filler cannot borrow "videoyu aç"
+                    // and become an extra request to open a file named "Tamam".
+                    guard !group.isEmpty, !["tamam", "evet", "lütfen", "hadi"].contains(group.lowercased(with: locale)) else { continue }
                     // Shortest verb first: "aç", then "açar mısın"; never the whole piece.
                     for k in 1..<lastWords.count {
                         let borrowed = group + " " + lastWords.suffix(k).joined(separator: " ")

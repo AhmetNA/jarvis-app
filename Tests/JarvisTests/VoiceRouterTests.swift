@@ -4,6 +4,16 @@ import XCTest
 /// The session facts `RouteCorpusTests` keeps fixed: focus, a pending deletion, no app in front.
 @MainActor
 final class VoiceRouterTests: XCTestCase {
+    func testDeviceTransferKeepsTheTargetWithoutAModelRewrite() {
+        for text in ["Bilgisayarı al müziği", "Bilgisayara al müziği", "Müziği bilgisayara al"] {
+            guard case .command(.spotify(let request)) = VoiceRouter.route(text, facts: facts()) else {
+                return XCTFail("Expected a local transfer for \(text)")
+            }
+            XCTAssertEqual(SpotifyManager.explicitIntent(in: request), .transferPlayback(.computer))
+            XCTAssertFalse(SpotifyManager.playsLikedSongs(afterCommand: request))
+        }
+    }
+
     func testExplicitPlaybackControlsBypassModelRouting() {
         for text in ["Şarkıyı durdur", "Spotify'da devam et", "Sonraki şarkıya geç",
                      "Şarkıyı değiştir", "Şarkıyı değiştirir misin?", "Parçayı değiştir"] {

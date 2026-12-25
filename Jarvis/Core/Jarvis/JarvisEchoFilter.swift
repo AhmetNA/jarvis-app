@@ -30,6 +30,14 @@ enum JarvisEchoFilter {
             }
         }
         guard echoEnd > 0 else { return transcript }
+        // "Sabo Satranç bir video atmış" and "Sabonun videoyu aç" share a prefix.
+        // Keep a short selection when its action was not part of the spoken list.
+        if YouTubeList.isListing(reply), tokens.count <= 8, echoEnd < tokens.count,
+           spoken.contains(where: { ["aç", "açar", "açabilir", "oynat", "başlat"].contains($0) && !replyWords.contains($0) }),
+           case .youtubeTitle(let title) = SystemCommandParser.parseBrowserRequest(transcript),
+           !YouTubeList.missingTitle(title), !words(title).contains("atmış") {
+            return transcript
+        }
         return tokens.dropFirst(echoEnd).joined(separator: " ")
     }
 

@@ -5,6 +5,27 @@ import Foundation
 import os
 import QuartzCore
 
+/// Count voiced samples, allowing a short gap between words. A longer break starts a new run.
+struct MediaPauseSpeechDuration {
+    static let requiredSeconds: TimeInterval = 2.75
+    // On the USB mic, normal speech in the live test averaged −46 dBFS and the background
+    // measured −61 dBFS or lower. Leave enough room for softer syllables between peaks.
+    static let minimumRawDB: Float = -54
+    private var speechSamples = 0
+    private var silenceSamples = 0
+
+    mutating func feed(isSpeech: Bool, samples: Int) -> Bool {
+        if isSpeech {
+            speechSamples += samples
+            silenceSamples = 0
+        } else {
+            silenceSamples += samples
+            if silenceSamples >= SmartTurnEndpointDetector.sampleRate * 2 / 5 { speechSamples = 0 }
+        }
+        return isSpeech && Double(speechSamples) >= Self.requiredSeconds * Double(SmartTurnEndpointDetector.sampleRate)
+    }
+}
+
 /// Silero VAD + Smart Turn v3.2 endpointing for hands-free (wake-word) recordings.
 ///
 /// Silero finds a pause; Smart Turn then reads the last eight seconds of the current turn and
@@ -80,6 +101,7 @@ final class SmartTurnEndpointDetector: @unchecked Sendable {
         var terminalDecision: Decision?
         var lastProbability: Float?
         var lastEndpoint: Endpoint?
+        var sustainedSpeech = false
         var previewCoverage = SpeechPreviewCoverage()
         var previewInputFinished = false
     }
@@ -107,7 +129,8 @@ final class SmartTurnEndpointDetector: @unchecked Sendable {
     /// −22…−35 dBFS and YouTube at most −45 per 256 ms chunk, and the video alone kept a session
     /// open for 28 s. The recording itself is untouched.
     init(startTime: TimeInterval, config: Config = Config(), ignoredLeadingSeconds: TimeInterval = 0,
-         farSoundFloorDB: Float? = nil) {
+         farSoundFloorDB: Float? = nil, detectsEndpoints: Bool = true,
+         mediaPauseSpeechFloorDB: Float? = nil, mediaPauseSpeechGain: Float = 1) {
         self.startTime = startTime
         self.config = config
         let (stream, continuation) = AsyncStream<Item>.makeStream(bufferingPolicy: .bufferingNewest(768))
@@ -120,9 +143,9 @@ final class SmartTurnEndpointDetector: @unchecked Sendable {
                     defaultThreshold: config.vadThreshold,
                     computeUnits: .cpuAndNeuralEngine
                 ))
-                let turnModel = try SmartTurnModel()
+                let turnModel = detectsEndpoints ? try SmartTurnModel() : nil
                 status.withLock { $0.ready = true }
-                owLog("[SmartTurn] Silero VAD + Smart Turn v3.2 ready")
+                if detectsEndpoints { owLog("[SmartTurn] Silero VAD + Smart Turn v3.2 ready") }
 
                 var streamState = await vad.makeStreamState()
                 let segmentation = VadSegmentationConfig(
@@ -138,6 +161,7 @@ final class SmartTurnEndpointDetector: @unchecked Sendable {
                 var processedSamples = 0
                 let ignoredSamples = samplesToIgnore
                 var finalSampleCount: Int?
+                var mediaPauseSpeech = MediaPauseSpeechDuration()
 
                 itemLoop: for await item in stream {
                     switch item {
@@ -165,21 +189,40 @@ final class SmartTurnEndpointDetector: @unchecked Sendable {
                     while pending.count >= VadManager.chunkSize {
                         var chunk = Array(pending.prefix(VadManager.chunkSize))
                         pending.removeFirst(VadManager.chunkSize)
-                        if let farSoundFloorDB, Self.levelDB(chunk) < farSoundFloorDB {
+                        let levelDB = (farSoundFloorDB != nil || mediaPauseSpeechFloorDB != nil) ? Self.levelDB(chunk) : nil
+                        if let farSoundFloorDB, let levelDB, levelDB < farSoundFloorDB {
                             chunk = [Float](repeating: 0, count: chunk.count)
                         }
                         processedSamples += chunk.count
-                        recent.append(contentsOf: chunk)
-                        if recent.count > Self.windowSamples {
-                            recent.removeFirst(recent.count - Self.windowSamples)
+                        if detectsEndpoints {
+                            recent.append(contentsOf: chunk)
+                            if recent.count > Self.windowSamples {
+                                recent.removeFirst(recent.count - Self.windowSamples)
+                            }
                         }
 
+                        // Raw mode still uses the usual mic gain for speech classification.
+                        // The audio retained for preview and transcription stays untouched.
+                        var vadChunk = chunk
+                        if mediaPauseSpeechGain != 1 {
+                            vadChunk.withUnsafeMutableBufferPointer { buffer in
+                                AudioSignalProcessor.process(buffer.baseAddress!, count: buffer.count, gain: mediaPauseSpeechGain)
+                            }
+                        }
                         let result = try await vad.processStreamingChunk(
-                            chunk,
+                            vadChunk,
                             state: streamState,
                             config: segmentation
                         )
                         streamState = result.state
+                        if let mediaPauseSpeechFloorDB, let levelDB {
+                            let sustained = mediaPauseSpeech.feed(
+                                isSpeech: levelDB >= mediaPauseSpeechFloorDB && result.probability >= config.vadThreshold,
+                                samples: chunk.count
+                            )
+                            status.withLock { $0.sustainedSpeech = sustained }
+                        }
+                        guard let turnModel else { continue }
                         status.withLock {
                             let classified = min(processedSamples + ignoredSamples, finalSampleCount ?? Int.max)
                             $0.previewCoverage.processedSamples = classified
@@ -232,7 +275,11 @@ final class SmartTurnEndpointDetector: @unchecked Sendable {
             } catch {
                 let message = String(describing: error)
                 status.withLock { $0.failure = message }
-                owLog("[SmartTurn] unavailable, using level fallback: \(message)")
+                if detectsEndpoints {
+                    owLog("[SmartTurn] unavailable, using level fallback: \(message)")
+                } else {
+                    owLog("[RecordingMedia] Speech detection unavailable: \(message)")
+                }
             }
         }
     }
@@ -290,6 +337,10 @@ final class SmartTurnEndpointDetector: @unchecked Sendable {
 
     var lastEndpoint: Endpoint? {
         status.withLock { $0.lastEndpoint }
+    }
+
+    var hasSustainedSpeech: Bool {
+        status.withLock { $0.sustainedSpeech && $0.failure == nil }
     }
 
     var previewCoverage: SpeechPreviewCoverage {

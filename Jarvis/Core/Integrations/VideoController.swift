@@ -13,7 +13,8 @@ enum VideoController {
     static var unreachable: String { L("Safari'ye ulaşılamadı", "Couldn't reach Safari") }
     static var noButton: String { L("Bu videoda o düğme yok", "This video has no such button") }
     static var outOfRange: String { L("Video o kadar uzun değil", "The video isn't that long") }
-    static var failures: Set<String> { [notFound, javaScriptOff, unreachable, noButton, outOfRange, BrowserController.notFront, BrowserController.youTubeNeedsVideo] }
+    static var pauseUnconfirmed: String { L("Videonun durduğunu doğrulayamadım", "I couldn't confirm the video paused") }
+    static var failures: Set<String> { [pauseUnconfirmed, notFound, javaScriptOff, unreachable, noButton, outOfRange, BrowserController.notFront, BrowserController.youTubeNeedsVideo] }
     private static var fullscreenFailed: String { L("Tam ekran yapılamadı", "Couldn't go full screen") }
     private static var fullscreenOnlyYouTube: String { L("Tam ekran yalnızca YouTube'da", "Full screen works only on YouTube") }
 
@@ -28,7 +29,7 @@ enum VideoController {
     private static func performBlocking(_ action: VideoAction, onlyYouTube: Bool) -> String {
         if action == .fullscreen { return fullscreen() }
         let running = !NSRunningApplication.runningApplications(withBundleIdentifier: safariBundleID).isEmpty
-        let result = running ? runInBestTab(javaScript(for: action), onlyYouTube: onlyYouTube) : "none"
+        let result = running ? runInBestTab(action, onlyYouTube: onlyYouTube) : "none"
         owLog("[Video] \(action) → \(result ?? "script failed")")
         switch result {
         case "jsoff":
@@ -127,11 +128,15 @@ enum VideoController {
         return "(function(){\(pickVideo)\(body)})()"
     }
 
-    /// Probes every tab and runs `javaScript` in the best one; the current tab of the front
-    /// window wins a tie. Error 8 = "Allow JavaScript from Apple Events" is off, -1743 = no
-    /// Automation permission for Safari.
-    private static func runInBestTab(_ javaScript: String, onlyYouTube: Bool) -> String? {
-        OSAScriptRunner.run(["-e", bestTabScript(javaScript, onlyYouTube: onlyYouTube)], timeout: 8)
+    static func tabTimeout(for action: VideoAction) -> TimeInterval {
+        // A stalled Safari tab must not hold up a pause for eight seconds.
+        action == .pause ? 1.5 : 8
+    }
+
+    /// The front tab wins a tie. Error 8 means JavaScript is off, -1743 means permission was denied.
+    private static func runInBestTab(_ action: VideoAction, onlyYouTube: Bool) -> String? {
+        OSAScriptRunner.run(["-e", bestTabScript(javaScript(for: action), onlyYouTube: onlyYouTube)],
+                            timeout: tabTimeout(for: action))
     }
 
     static func bestTabScript(_ javaScript: String, onlyYouTube: Bool = false) -> String {
@@ -159,6 +164,7 @@ enum VideoController {
                         if s > bestScore then
                             set best to contents of t
                             set bestScore to s
+                            if bestScore is 3 then exit repeat
                         end if
                     on error errText number errNum
                         if errNum is 8 then return "jsoff"
@@ -232,16 +238,26 @@ enum VideoController {
 
     /// Play/pause for whatever else holds Now Playing (Chrome, Stremio, IINA, Safari without
     /// the JavaScript setting). Spotify is left alone: "müziği durdur" is its command.
-    private static func mediaRemoteFallback(_ action: VideoAction) -> String? {
+    static func mediaRemoteFallback(_ action: VideoAction, bridge: any MediaRemoteAccess = SystemNowPlayingBridge()) -> String? {
         if !action.changesPlayback { return nowPlayingSeek(action) }
-        let bridge = SystemNowPlayingBridge()
         let players = bridge.snapshots().filter { !$0.playerID.contains(":\(SpotifyController.spotifyBundleID):") }
         if action == .pause {
             guard let playing = players.first(where: \.isPlaying) else {
                 // The recording already paused it; not resuming it is the pause.
                 return players.isEmpty ? nil : self.paused
             }
-            return bridge.send(.pause, to: playing) ? self.paused : nil
+            guard bridge.send(.pause, to: playing) else { return nil }
+            // Sending is asynchronous. Only claim success for the same player and item.
+            for _ in 0..<2 {
+                guard let after = bridge.snapshot(for: playing) else { continue }
+                guard after.matches(playing) else { break }
+                if !after.isPlaying {
+                    owLog("[Video] Now Playing pause confirmed")
+                    return paused
+                }
+            }
+            owLog("[Video] Now Playing pause unconfirmed")
+            return pauseUnconfirmed
         }
         if players.contains(where: \.isPlaying) { return self.playing }
         guard let paused = players.first, bridge.send(.play, to: paused) else { return nil }

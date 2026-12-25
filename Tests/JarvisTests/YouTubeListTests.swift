@@ -3,6 +3,90 @@ import JavaScriptCore
 @testable import Jarvis
 
 final class YouTubeListTests: XCTestCase {
+    private func channelAction(_ title: String, in list: [YouTubeList.Video], from offset: Int = 0) -> BrowserAction? {
+        YouTubeList.channelAction(title, in: list.dropFirst(offset).prefix(YouTubeList.pageSize))
+    }
+
+    func testPartialNamesAskOnTiesAndPreferExactMatches() {
+        let list = [YouTubeList.Video(id: "a", title: "A", channel: "Sabo Satranç"),
+                    .init(id: "b", title: "B", channel: "Sabo Spor"),
+                    .init(id: "c", title: "C", channel: "Sabu Oyun")]
+        XCTAssertEqual(channelAction("Sabo'nun", in: list), .youtubeClarify)
+        XCTAssertEqual(channelAction("Sabu'nun", in: list), .youtubePick(3))
+        XCTAssertEqual(channelAction("Sabo Spor'un", in: list), .youtubePick(2))
+        XCTAssertEqual(CommandFollowUp.resolve("Sabo", after: .youtubeClarification, listed: list),
+                       .system(.browser(.youtubeClarify)))
+    }
+
+    @MainActor func testPartialChannelNamesAfterListing() {
+        let list = [YouTubeList.Video(id: "a", title: "Sabo ile maç", channel: "TRT Spor"),
+                    .init(id: "b", title: "Turnuva", channel: "Sabo Satranç"),
+                    .init(id: "c", title: "Özet", channel: "Barış Özcan")]
+        let facts = VoiceRouter.Facts(isVoiceCommand: true, acceptsCommands: true, focus: .notEditable,
+                                      hasTargetApp: true, targetBundleID: "com.apple.Safari")
+        for text in ["Sabonun videoyu aç", "Sabo’nun videosunu aç", "Tamam, Sabo nun videoyu açar mısın?",
+                     "Sabu'nun videosunu aç", "Sabo videoyu aç"] {
+            let route = VoiceRouter.route(text, facts: facts)
+            guard case .command(.system(.browser(.youtubeTitle(let name)))) = route else {
+                XCTFail("Expected YouTube selection: \(text), got \(route)")
+                continue
+            }
+            XCTAssertEqual(channelAction(name, in: list, from: 0), .youtubePick(2), text)
+        }
+        XCTAssertEqual(channelAction("TRT'nin", in: list, from: 0), .youtubePick(1))
+        XCTAssertEqual(channelAction("Özcan'ın", in: list, from: 0), .youtubePick(3))
+        XCTAssertEqual(channelAction("Sabonunkini", in: list, from: 0), .youtubePick(2))
+        XCTAssertNil(channelAction("Sa", in: list, from: 0))
+        XCTAssertNil(channelAction("Safari", in: list, from: 0))
+        XCTAssertNil(channelAction("Sabotaj", in: list, from: 0))
+        XCTAssertEqual(CommandFollowUp.resolve("Sabonun", after: .youtubeClarification, listed: list),
+                       .system(.browser(.youtubePick(2))))
+    }
+
+    func testChannelRequestAfterSpeakingThatChannelFirst() {
+        let reply = "Sabo Satranç bir video atmış: Turnuva."
+        let text = "Sabonun videoyu aç"
+        XCTAssertEqual(JarvisEchoFilter.removingEcho(of: reply, from: text), text)
+        XCTAssertEqual(JarvisEchoFilter.removingEcho(of: reply, from: reply), "")
+    }
+
+    func testSelectionFromThePageJustRead() {
+        let list = [
+            YouTubeList.Video(id: "a", title: "Özet", channel: "TRT Spor"),
+            .init(id: "b", title: "Maç", channel: "Sabo Satranç"),
+            .init(id: "c", title: "Başka video", channel: "Satranç TV"),
+            .init(id: "d", title: "Turnuva", channel: "Sabo Satranç")
+        ]
+        let request = "Tamam Sabah satrançın videosunu açar mısın"
+        guard case .youtubeTitle(let title) = SystemCommandParser.parseBrowserRequest(request) else {
+            return XCTFail("Expected a named video")
+        }
+        XCTAssertEqual(channelAction(title, in: list, from: 0), .youtubePick(2))
+        XCTAssertEqual(channelAction(title, in: list, from: 3), .youtubePick(4))
+        XCTAssertEqual(channelAction("TRT Spor'un", in: list, from: 0), .youtubePick(1))
+        XCTAssertNil(channelAction("başka satrançın", in: list, from: 0))
+        XCTAssertNil(channelAction("sabah", in: list, from: 0))
+        XCTAssertEqual(channelAction(title, in: [list[1], list[3]]), .youtubeClarify)
+        XCTAssertNil(channelAction(title, in: [], from: 0))
+        XCTAssertEqual(CommandFollowUp.resolve("TRT Spor.", after: .youtubeClarification, listed: list), .system(.browser(.youtubePick(1))))
+        XCTAssertEqual(CommandFollowUp.resolve("Sabo Satranç", after: .youtubeClarification, listed: list, offset: 3), .system(.browser(.youtubePick(4))))
+        XCTAssertNil(CommandFollowUp.resolve("aç", after: .youtubeClarification, listed: list))
+        XCTAssertNil(CommandFollowUp.resolve("TRT Spor", after: .youtubeList, listed: list))
+    }
+
+    @MainActor func testOrphanSuffixAsksInsteadOfSearching() async {
+        for title in ["'un", "’ın", "tamam 'nin", ""] {
+            XCTAssertTrue(YouTubeList.missingTitle(title))
+            let result = await BrowserController.perform(.youtubeTitle(title))
+            XCTAssertEqual(result, YouTubeList.askWhich)
+            var reply = JarvisReply()
+            XCTAssertEqual(reply.system(.browser(.youtubeTitle(title)), status: result), result)
+        }
+        XCTAssertFalse(YouTubeList.missingTitle("TRT Spor'un"))
+        XCTAssertFalse(YouTubeList.missingTitle("U2"))
+        XCTAssertEqual(CommandFollowUp.resolve("ikincisi", after: .youtubeClarification), .system(.browser(.youtubePick(2))))
+    }
+
     func testHomeCommands() {
         for text in ["YouTube'u aç", "YouTube'a gir", "Jarvis, YouTube'u açar mısın"] {
             XCTAssertEqual(SystemCommandParser.parse(text), .browser(.youtubeOpen), text)

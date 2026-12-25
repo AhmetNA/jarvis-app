@@ -70,10 +70,12 @@ extension AppState {
                                                                 previewSampleCount: whole?.count) else { return }
                 // Respect the enrolled-speaker gate before accepting a spoken control word.
                 if session.targetSpeakerEnabled, let profile = session.targetSpeakerProfile {
-                    let score = try await self.targetSpeakerFilter.wakeSpeakerScore(samples: samples, profile: profile)
-                    guard score >= TargetSpeakerFilter.wakeThreshold else {
-                        owLog(String(format: "[FastStop] '%@' not your voice (%.2f < %.2f); waiting for the silence",
-                                     text, score, TargetSpeakerFilter.wakeThreshold))
+                    let evidence = try await self.targetSpeakerFilter.speakerCheck(
+                        samples: samples, profile: profile, mic: session.targetSpeakerMic,
+                        playback: session.speakersPlayed, base: TargetSpeakerFilter.wakeThreshold, lastSpeechOnly: true
+                    )
+                    guard evidence?.matches == true else {
+                        owLog("[FastStop] Last voice not verified, waiting for silence")
                         return
                     }
                 }

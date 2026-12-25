@@ -58,9 +58,15 @@ final class SpotifyExtendedCommandTests: XCTestCase {
             ("Müziği telefona geçir", .transferPlayback(.phone)),
             ("Spotify'ı hoparlöre aktar", .transferPlayback(.speaker)),
             ("Müziği bilgisayara al", .transferPlayback(.computer)),
+            ("Bilgisayarı al müziği", .transferPlayback(.computer)),
+            ("Bilgisayara al müziği.", .transferPlayback(.computer)),
+            ("Telefona aktar şarkıyı", .transferPlayback(.phone)),
+            ("Bu Mac'e müziği taşı", .transferPlayback(.computer)),
             ("Şımarık şarkısını sıraya ekle", .queue(.freeText("şımarık"))),
         ]
         for (text, expected) in cases { XCTAssertEqual(intent(text), expected, text) }
+        XCTAssertNil(SpotifyManager.extendedIntent("telefondan al müziği"))
+        XCTAssertNil(SpotifyManager.extendedIntent("bilgisayara alma müziği"))
         // The system volume stays the default.
         XCTAssertEqual(intent("Spotify'ın sesini 40 yap"), .setVolume(40))
         XCTAssertEqual(intent("Tarkan'ın en popüler şarkısını aç"),

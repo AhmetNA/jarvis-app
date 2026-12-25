@@ -2,7 +2,7 @@
 
     python3 Tools/real_transcripts.py OUT_FILE [COUNT]
 
-Reads every `[Jarvis] Raw:` line (`[OpenWhisper]` before the rename) from the saved recordings' logs, the decision-model log
+Reads every `[Jarvis] Raw:` line from the saved recordings' logs, the decision-model log
 archive and the live log, drops duplicates and anything under three words, and writes a fixed
 random sample (same seed every time, so runs stay comparable) one transcript per line.
 Nothing leaves the Mac; the file is written wherever OUT_FILE points.
@@ -27,7 +27,7 @@ seen = {}
 for source in SOURCES:
     if not source.exists():
         continue
-    for raw in re.findall(r"\[(?:Jarvis|OpenWhisper)\] Raw: (.+)", source.read_text(encoding="utf-8", errors="replace")):
+    for raw in re.findall(r"\[[A-Za-z]+\] Raw: (.+)", source.read_text(encoding="utf-8", errors="replace")):
         raw = raw.strip()
         if len(raw.split()) >= 3:
             seen.setdefault(raw, None)

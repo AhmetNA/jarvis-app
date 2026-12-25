@@ -73,16 +73,9 @@ struct TargetSpeakerFilterConfiguration: Sendable {
     /// `[TargetSpeaker] enroll coherence:` log lines and retune with
     /// `defaults write` if it misfires. Setting it to 0 disables the check.
     static let minRecordingCoherence: Double = 0.47
-    /// Cross-recording consistency floor comparing the two enrollment recordings' embedding sets
-    /// against each other (see `TargetSpeakerFilter.crossRecordingSimilarity`). Deliberately
-    /// conservative -- default 0.40, well below the 0.62 cosine gate threshold -- because the two
-    /// enrollment recordings are captured in different postures/conditions on purpose, which
-    /// legitimately depresses their similarity. This floor is calibrated to catch only "these look
-    /// like different people", never "these aren't similar enough"; a floor set too high makes
-    /// enrollment impossible, which is a worse bug than the one this check fixes. Default only --
-    /// overridable at runtime via the `targetSpeakerMinCrossRecordingSimilarity` UserDefaults key
-    /// Setting it to 0 disables the check so both enrollment recordings are unconditionally accepted and embedded into the profile.
-    static let minCrossRecordingSimilarity: Double = 0.0
+    /// Require agreement even when each individual recording is internally consistent.
+    /// Use the uncertain band to allow changes in posture. Explicit zero disables this check.
+    static let minCrossRecordingSimilarity: Double = Double(uncertainSimilarityFloor)
 }
 
 /// Resolved runtime tuning for the target-speaker gate. Values default to
@@ -436,6 +429,7 @@ enum TargetSpeakerEnrollmentError: Error, LocalizedError, Equatable {
     /// The two enrollment recordings' embedding sets don't look like the same person, per
     /// `TargetSpeakerTuning.minCrossRecordingSimilarity`.
     case crossRecordingMismatch(measured: Float, floor: Float)
+    case candidateMismatch
     case profileUndoConflict
 
     var errorDescription: String? {
@@ -453,6 +447,8 @@ enum TargetSpeakerEnrollmentError: Error, LocalizedError, Equatable {
             "İki kayıt aynı kişiye ait görünmüyor"
                 + " (benzerlik: \(String(format: "%.2f", measured)), gereken en az: \(String(format: "%.2f", floor)));"
                 + " her iki kaydı da aynı kişiden, sessiz bir ortamda yeniden alın."
+        case .candidateMismatch:
+            "Yeni kayıt ses profilinle yeterince eşleşmedi. Profil değişmedi. Sessiz bir ortamda yeniden dene."
         case .profileUndoConflict:
             "Ses profili değişti; son ekleme geri alınamadı"
         }
@@ -552,11 +548,8 @@ extension TargetSpeakerFilter {
         return profile
     }
 
-    /// Adds a user-confirmed, ambiguous recording only after it passes the same basic enrollment
-    /// quality checks plus an internal-coherence safeguard. Cross-recording similarity is logged
-    /// for diagnostics but is deliberately not a gate here: explicit confirmation is the user's
-    /// authorization to teach a low-similarity speaking condition, while the within-recording
-    /// floor still prevents a mixed-speaker recording from being appended wholesale.
+    /// Confirmation can teach a different speaking condition, but only the windows
+    /// supported by the existing profile are allowed to change it.
     func appendConfirmedCandidate(
         _ samples: [Float],
         to existingProfile: TargetSpeakerProfile,
@@ -646,18 +639,21 @@ extension TargetSpeakerFilter {
             )
         }
 
-        let cross = Self.crossRecordingSimilarity(existingProfile.embeddings, result.embeddings)
-        owLog(
-            "[TargetSpeaker] confirmed candidate similarity: similarity=\(String(format: "%.3f", cross))"
-                + " crossRecordingGate=disabled"
-                + " coherence=\(String(format: "%.3f", coherence))"
-                + " coherenceFloor=\(String(format: "%.3f", coherenceFloor))"
-        )
+        // Check against the original profile before subsetting. A coherent recording
+        // can still be someone else, and new windows must not vouch for one another.
+        let floor = Float(tuning.minCrossRecordingSimilarity)
+        let supported = floor > 0 ? result.embeddings.filter {
+            Self.profileSimilarity($0, profile: existingProfile) >= floor
+        } : result.embeddings
+        owLog("[TargetSpeaker] candidate supported=\(supported.count)/\(result.embeddings.count) floor=\(floor)")
+        guard supported.count > result.embeddings.count / 2 else {
+            throw TargetSpeakerEnrollmentError.candidateMismatch
+        }
 
         let remainingCapacity = TargetSpeakerFilterConfiguration.maximumProfileEmbeddings
             - existingProfile.embeddings.count
         let embeddingsToAppend = Self.evenlySpacedSubset(
-            result.embeddings,
+            supported,
             maximumCount: min(
                 TargetSpeakerFilterConfiguration.maximumConfirmedCandidateEmbeddings,
                 remainingCapacity
@@ -841,11 +837,58 @@ final class TargetSpeakerFilter: @unchecked Sendable {
         var start = 0
         while start + window <= clip.count {
             let embedding = try await model.embedding(for: Array(clip[start..<start + window]))
-            let score = profile.embeddings.map { Self.cosineSimilarity(embedding, $0) }.max() ?? -1
+            let score = Self.profileSimilarity(embedding, profile: profile)
             best = max(best, score)
             start += hop
         }
         return best
+    }
+
+    /// For live checks, use only the most recent window. A wake clip can be
+    /// longer, so select its best margin using each window's own speech duration.
+    func speakerCheck(
+        samples: [Float], profile: TargetSpeakerProfile, mic: TargetSpeakerMic,
+        playback: Bool, base: Float, lastSpeechOnly: Bool = false
+    ) async throws -> SpeakerEvidence? {
+        guard profile.isCompatible(with: model.modelIdentifier) else { throw TargetSpeakerModelError.invalidEmbedding }
+        try await model.prepare(progressHandler: nil)
+        let frames = try await model.vadFrames(for: samples)
+        let runs = Self.voiceRuns(frames: frames, sampleCount: samples.count)
+        let background = SpeakerEvidence.backgroundPower(samples: samples, frames: frames)
+        let size = TargetSpeakerFilterConfiguration.speakerWindowSamples
+        if lastSpeechOnly {
+            guard let run = runs.last else { return nil }
+            let tail = samples[max(run.start, run.end - size)..<run.end]
+            let (evidence, _) = try await windowEvidence(tail, voiced: tail.count, profile: profile, mic: mic,
+                                                         playback: playback, background: background, base: base)
+            return evidence
+        }
+        let hop = TargetSpeakerFilterConfiguration.sampleRate / 4
+        var best: SpeakerEvidence?
+        for start in stride(from: 0, through: max(0, samples.count - size), by: hop) {
+            let end = min(samples.count, start + size)
+            let voiced = runs.reduce(0) { $0 + max(0, min(end, $1.end) - max(start, $1.start)) }
+            guard voiced > 0 else { continue }
+            let (evidence, _) = try await windowEvidence(samples[start..<end], voiced: voiced, profile: profile,
+                                                    mic: mic, playback: playback, background: background, base: base)
+            if let best, best.score - best.threshold >= evidence.score - evidence.threshold { continue }
+            best = evidence
+        }
+        return best
+    }
+
+    private func windowEvidence(
+        _ samples: ArraySlice<Float>, voiced: Int, profile: TargetSpeakerProfile,
+        mic: TargetSpeakerMic, playback: Bool, background: Float?, base: Float
+    ) async throws -> (SpeakerEvidence, [Float]) {
+        var input = Array(samples)
+        input.append(contentsOf: repeatElement(0, count: TargetSpeakerFilterConfiguration.speakerWindowSamples - input.count))
+        let embedding = try await model.embedding(for: input)
+        let evidence = SpeakerEvidence.evaluate(
+            samples: samples, voicedSamples: voiced, backgroundPower: background, mic: mic, playback: playback,
+            similarity: Self.profileMatch(embedding, profile: profile), base: base
+        )
+        return (evidence, embedding)
     }
 
     /// Minimum `wakeSpeakerScore` for "Jarvis" to count as the user's voice.
@@ -865,6 +908,9 @@ final class TargetSpeakerFilter: @unchecked Sendable {
         profile: TargetSpeakerProfile?,
         enabled: Bool,
         overPlayback: Bool = false,
+        mic: TargetSpeakerMic = .mac,
+        verifyCommand: Bool = false,
+        commandThreshold: Float? = nil,
         tuning: TargetSpeakerTuning = .resolved()
     ) async -> TargetSpeakerFilterResult {
         let startTime = Date()
@@ -903,7 +949,6 @@ final class TargetSpeakerFilter: @unchecked Sendable {
             try await model.prepare(progressHandler: nil)
             let frames = try await model.vadFrames(for: samples)
             let voiceRuns = Self.voiceRuns(frames: frames, sampleCount: samples.count)
-            Self.logVoiceRuns(voiceRuns)
             guard !voiceRuns.isEmpty else {
                 Self.logSummary(
                     samples: samples, voiceRunCount: 0, scoredRunCount: 0, acceptedSampleCount: 0,
@@ -920,6 +965,14 @@ final class TargetSpeakerFilter: @unchecked Sendable {
                 )
             }
 
+            let background = SpeakerEvidence.backgroundPower(samples: samples, frames: frames)
+            if verifyCommand {
+                return try await filterCommand(
+                    samples: samples, runs: voiceRuns, profile: profile, mic: mic, playback: overPlayback,
+                    background: background, threshold: commandThreshold, tuning: tuning
+                )
+            }
+            Self.logVoiceRuns(voiceRuns)
             var acceptedUtterances: [SampleRange] = []
             var scoredRunCount = 0
             var hadUncertainWindow = false
@@ -929,11 +982,11 @@ final class TargetSpeakerFilter: @unchecked Sendable {
             for (index, run) in voiceRuns.enumerated()
             where run.end - run.start >= TargetSpeakerFilterConfiguration.speakerWindowSamples {
                 scoredRunCount += 1
-                let windows = try await Self.scoredWindows(
+                let windows = try await scoredWindows(
                     samples: samples,
                     run: run,
                     profile: profile,
-                    model: model,
+                    mic: mic, playback: overPlayback, background: background,
                     tuning: tuning
                 )
                 scoredRuns.append((index: index, windows: windows))
@@ -1035,6 +1088,89 @@ final class TargetSpeakerFilter: @unchecked Sendable {
             return Self.failClosed(samples: samples, error: error.localizedDescription)
         }
     }
+
+    /// Each spoken run is scored independently, including short answers. Partition
+    /// overlapping windows halfway between their centers. `threshold` lowers the bar in a
+    /// session that already has evidence of the user. A neighboring match must
+    /// not unmask a rejected window, even across a very brief pause.
+    private func filterCommand(
+        samples: [Float], runs: [SampleRange], profile: TargetSpeakerProfile, mic: TargetSpeakerMic,
+        playback: Bool, background: Float?, threshold: Float?, tuning: TargetSpeakerTuning
+    ) async throws -> TargetSpeakerFilterResult {
+        let size = TargetSpeakerFilterConfiguration.speakerWindowSamples
+        let hop = TargetSpeakerFilterConfiguration.sampleRate / 2
+        let shortBase = Self.wakeThreshold
+        var accepted: [SampleRange] = []
+        var uncertain: [ScoredWindow] = []
+        var rejected = false
+        for run in runs {
+            let length = min(size, run.end - run.start)
+            let last = run.end - length
+            var start = run.start
+            var left = start
+            var matches: [(range: SampleRange, margin: Float)] = []
+            var windowCount = 0
+            while true {
+                try Task.checkCancellation()
+                let next = min(last, start + hop)
+                let right = start == last ? run.end : (start + next + length) / 2
+                let (evidence, embedding) = try await windowEvidence(
+                    samples[start..<(start + length)], voiced: length, profile: profile,
+                    mic: mic, playback: playback, background: background,
+                    base: min(length < size ? shortBase : tuning.cosineThreshold, threshold ?? 1)
+                )
+                owLog("[TargetSpeaker] command \(mic) \(left)-\(right) score=\(Self.fmt3(evidence.score)) threshold=\(Self.fmt3(evidence.threshold))")
+                windowCount += 1
+                if evidence.matches {
+                    matches.append((SampleRange(start: left, end: right), evidence.score - evidence.threshold))
+                } else if evidence.score >= tuning.uncertainSimilarityFloor {
+                    uncertain.append(ScoredWindow(
+                        range: SampleRange(start: left, end: right), embedding: embedding,
+                        score: evidence.score, classification: .uncertain
+                    ))
+                } else {
+                    rejected = true
+                }
+                if start == last { break }
+                start = next
+                left = right
+            }
+            // Adjacent windows share up to almost all their audio. A borderline match
+            // in a minority (or tie) cannot authorize a fragment of another speaker.
+            // Preserve clear matches on either side of a genuine handoff.
+            let majority = matches.count * 2 > windowCount
+            for match in matches {
+                if majority || match.margin >= 0.03 {
+                    accepted.append(match.range)
+                } else {
+                    rejected = true
+                }
+            }
+        }
+        let ranges = Self.merge(accepted, adjacency: 0)
+        let keptAll = !rejected && uncertain.isEmpty
+        let decision: TargetSpeakerFilterDecision
+        var candidate: TargetSpeakerConfirmationCandidate?
+        if !ranges.isEmpty {
+            decision = keptAll ? .accepted : .partial
+        } else if !rejected, !playback, !uncertain.isEmpty {
+            let fallback = Self.fallbackConfirmationCandidate(samples: samples, windows: uncertain)
+            let coherent = fallback.internalCoherence >= Float(tuning.minRecordingCoherence)
+            candidate = coherent ? fallback : nil
+            decision = coherent ? .singleSpeakerUncertain : .rejected
+        } else {
+            decision = .rejected
+        }
+        var result = TargetSpeakerFilterResult(
+            samples: Self.mask(samples: samples, accepted: ranges.map { ($0.start, $0.end) }),
+            acceptedSampleCount: ranges.reduce(0) { $0 + $1.end - $1.start },
+            hadVoiceActivity: true, decision: decision, wasFailClosed: false, errorDescription: nil,
+            confirmationCandidate: candidate, acceptedSampleRanges: ranges.map { .init(start: $0.start, end: $0.end) }
+        )
+        result.acceptedAllVoice = keptAll
+        return result
+    }
+
     private static func finalDecision(
         shortBypass: Bool,
         relative: TargetSpeakerFilterDecision?,
@@ -1215,7 +1351,7 @@ final class TargetSpeakerFilter: @unchecked Sendable {
         }.joined(separator: ", ")
         owLog(
             "[TargetSpeaker] run \(index) windows=[\(windowsText)]"
-                + " threshold=\(fmt3(threshold)) -> windowed"
+                + " baseThreshold=\(fmt3(threshold)) -> windowed"
         )
     }
 
@@ -1347,11 +1483,11 @@ final class TargetSpeakerFilter: @unchecked Sendable {
         let confirmationCandidate: TargetSpeakerConfirmationCandidate?
     }
 
-    private static func scoredWindows(
+    private func scoredWindows(
         samples: [Float],
         run: SampleRange,
         profile: TargetSpeakerProfile,
-        model: TargetSpeakerModelProvider,
+        mic: TargetSpeakerMic, playback: Bool, background: Float?,
         tuning: TargetSpeakerTuning
     ) async throws -> [ScoredWindow] {
         var windows: [ScoredWindow] = []
@@ -1359,10 +1495,13 @@ final class TargetSpeakerFilter: @unchecked Sendable {
         while start + TargetSpeakerFilterConfiguration.speakerWindowSamples <= run.end {
             let windowEnd = start + TargetSpeakerFilterConfiguration.speakerWindowSamples
             let range = SampleRange(start: start, end: windowEnd)
-            let embedding = try await model.embedding(for: Array(samples[start..<windowEnd]))
-            let score = profile.embeddings.map { cosineSimilarity(embedding, $0) }.max() ?? -1
+            let (evidence, embedding) = try await windowEvidence(
+                samples[start..<windowEnd], voiced: windowEnd - start, profile: profile,
+                mic: mic, playback: playback, background: background, base: tuning.cosineThreshold
+            )
+            let score = evidence.score
             let classification: WindowClassification
-            if score >= tuning.cosineThreshold {
+            if evidence.matches {
                 classification = .strong
             } else if score >= tuning.uncertainSimilarityFloor {
                 classification = .uncertain
@@ -1549,6 +1688,28 @@ final class TargetSpeakerFilter: @unchecked Sendable {
         return sorted.count.isMultiple(of: 2)
             ? (sorted[middle - 1] + sorted[middle]) / 2
             : sorted[middle]
+    }
+
+    /// Median of the three closest references, i.e. the second largest cosine.
+    /// One stray enrollment window cannot grant a match. With two references require
+    /// both, and keep single-reference profiles usable. No sort on the audio path.
+    static func profileSimilarity(_ embedding: [Float], profile: TargetSpeakerProfile) -> Float {
+        profileMatch(embedding, profile: profile).score
+    }
+
+    private static func profileMatch(_ embedding: [Float], profile: TargetSpeakerProfile) -> (score: Float, gap: Float) {
+        var best: Float = -1
+        var second: Float = -1
+        for reference in profile.embeddings {
+            let score = cosineSimilarity(embedding, reference)
+            if score > best {
+                second = best
+                best = score
+            } else if score > second {
+                second = score
+            }
+        }
+        return profile.embeddings.count == 1 ? (best, 0) : (second, best - second)
     }
 
     static func cosineSimilarity(_ lhs: [Float], _ rhs: [Float]) -> Float {

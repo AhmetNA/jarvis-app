@@ -13,6 +13,11 @@ import os
 final class RecordingTranscriptionSession {
     let id: UInt64
     let startedAt = Date()
+    private let simulated = VoiceTestInjector.shared.isActive
+    var dictationStart: Date? {
+        guard trigger != .typed, !isCancelled, !simulated, !VoiceTestInjector.shared.isActive else { return nil }
+        return startedAt
+    }
     let latency = VoiceLatencyTracker()
     let targetApp: NSRunningApplication?
     var pasteContext: PasteContext
@@ -28,9 +33,24 @@ final class RecordingTranscriptionSession {
     var isVoiceCommand = false
     /// How the recording was started; upgraded to `.fnSpace` when Space locks a Fn hold.
     var trigger: RecordingTrigger = .fnHold
+    /// A wake match never establishes who speaks next, including in follow-ups.
+    var verifiesCommandVoice: Bool {
+        targetSpeakerEnabled && (isVoiceCommand || [.wakeWord, .followUp, .confirmation, .jarvisKey].contains(trigger))
+    }
+    /// The bar a spoken command's windows must reach; nil keeps the dictation threshold (0.47).
+    /// The user's own commands scored 0.33–0.51 and were dropped as someone else's (22–24 Dec
+    /// 2026: "müziği başlat", "Spotify'da şarkı aç"); other voices and media stay under 0.33.
+    var commandSpeakerThreshold: Float? {
+        switch trigger {
+        case .wakeWord, .jarvisKey: wakeSpeakerVerified ? 0.30 : wakeWordUnheard ? nil : TargetSpeakerFilter.wakeThreshold
+        case .followUp: wakeSpeakerVerified ? TargetSpeakerFilter.wakeThreshold : nil
+        default: nil
+        }
+    }
     /// The Mac was playing media during the recording: audio the profile rejects is then most
     /// likely the speakers, and is never transcribed or offered back (see the salvage path).
     var mediaWasPlaying = false
+    var mediaPauseSpeechDetector: SmartTurnEndpointDetector?
     /// Whether this recording ran echo cancellation; then `playbackHeard` (set by the canceller
     /// when the speakers actually carried sound) decides instead of `mediaWasPlaying`, which stays
     /// true while Safari merely has a paused video open.
@@ -136,8 +156,7 @@ final class RecordingTranscriptionSession {
     /// so the judge sees "Olaylıyorum" even when the masked re-decode says "Ona iliyorum".
     var heardVariants: [String] = []
     var hadSingleSpeakerUncertain = false
-    /// The "Jarvis" that started this session already matched the user's voice. A recording
-    /// with one coherent speaker is then the user, even if its absolute score is borderline.
+    /// Evidence for the wake only. Each command is independently speaker-checked.
     var wakeSpeakerVerified = false
     /// The `WakeClipLog` record of the "Jarvis" that started this session.
     var wakeClipID: UUID?

@@ -82,12 +82,6 @@ extension AppState {
         }
         // A handed-over wake stream is already live; a fresh Bluetooth capture is not.
         let waitsForLinkAudio = recordingInputIsBluetooth
-        armEndpointDetectors(
-            sessionStart: sessionStart, trigger: recordingTrigger, armVoiceAutoStop: armVoiceAutoStop,
-            wakeLikeSession: wakeLikeSession, deferredWake: deferredWake != nil,
-            followsCommand: commandFollowUp != nil, claudeMessage: claudeMessage, overReply: overReply,
-            inputIsBluetooth: recordingInputIsBluetooth, mic: recordingMic
-        )
         // The buds' call-mode mic scores 0.2–0.35 against the Mac-mic profile and a USB mic
         // 0.33–0.43, so every batch was rejected: they are filtered only against their own profile.
         let sessionProfile = Self.sessionTargetSpeakerProfile(
@@ -106,6 +100,14 @@ extension AppState {
             sessionStart: sessionStart, trigger: recordingTrigger, mic: recordingMic,
             profile: sessionProfile, followsCommand: commandFollowUp != nil
         )
+        let waitsForSpeechToPauseMedia = pausesMedia && recordingMic == .external
+        let speechDetector = armEndpointDetectors(
+            sessionStart: sessionStart, trigger: recordingTrigger, armVoiceAutoStop: armVoiceAutoStop,
+            wakeLikeSession: wakeLikeSession, deferredWake: deferredWake != nil,
+            followsCommand: commandFollowUp != nil, claudeMessage: claudeMessage, overReply: overReply,
+            inputIsBluetooth: recordingInputIsBluetooth, mic: recordingMic,
+            waitsForSpeechToPauseMedia: waitsForSpeechToPauseMedia
+        )
 
         // 1. Start microphone recording asynchronously off main thread FIRST — before any UI
         // work (flow bar appearance, NSWorkspace query) gets a chance to occupy the main thread
@@ -123,8 +125,7 @@ extension AppState {
         let sessionID = nextTranscriptionID &+ 1
         let playbackHeard = OSAllocatedUnfairLock(initialState: false)
         let audioEngineRef = audioEngine
-        let smartEndpoint = smartTurnEndpointDetector
-        let endpointSampleCallback: (([Float]) -> Void)? = smartEndpoint.map { endpoint in
+        let endpointSampleCallback: (([Float]) -> Void)? = speechDetector.map { endpoint in
             { samples in endpoint.feed(samples) }
         }
         let rank = recordingInputDeviceUID.flatMap { uid in inputPriorityUIDs.firstIndex(of: uid) }
@@ -174,6 +175,7 @@ extension AppState {
             mic: recordingMic, pausesMedia: pausesMedia, claudeMessage: claudeMessage, commandFollowUp: commandFollowUp,
             overReply: overReply, echoCancellation: echoCancellation, playbackHeard: playbackHeard
         )
+        if waitsForSpeechToPauseMedia { session.mediaPauseSpeechDetector = speechDetector }
         session.wakeStayedHidden = wakeSessionHidden && recordingTrigger == .wakeWord
         activeTranscriptionSession = session
         pendingTranscriptionCount += 1
@@ -288,7 +290,7 @@ extension AppState {
                     // the voice auto-stop's silence timing.
                     let levelTime = CACurrentMediaTime()
                     Task { @MainActor in
-                        guard let self else { return }
+                        guard let self, self.activeTranscriptionSession?.id == sessionID else { return }
                         self.audioLevel = target
                         self.feedVoiceEndpoint(rawRMS: rawLevel, at: levelTime)
                     }
@@ -380,7 +382,7 @@ extension AppState {
         session.trigger = recordingTrigger
         session.mediaWasPlaying = mediaPlaying
         session.targetSpeakerMic = recordingMic
-        if recordingMic != .mac && pausesMedia {
+        if recordingMic == .buds && pausesMedia {
             let media = recordingMedia
             session.playbackSurvivedPause = { media.playbackLeftRunning }
         }
@@ -414,8 +416,9 @@ extension AppState {
         claudeMessage: Bool,
         overReply: Bool,
         inputIsBluetooth recordingInputIsBluetooth: Bool,
-        mic recordingMic: TargetSpeakerMic
-    ) {
+        mic recordingMic: TargetSpeakerMic,
+        waitsForSpeechToPauseMedia: Bool
+    ) -> SmartTurnEndpointDetector? {
         // Smart Turn would take Jarvis's reply for the user's speech, and its clock can't be
         // moved past the reply: a follow-up over the reply uses the level detector alone.
         let useSmartTurnEndpoint = armVoiceAutoStop && wakeLikeSession && !overReply
@@ -423,7 +426,8 @@ extension AppState {
         let isReplyFollowUp = armVoiceAutoStop && recordingTrigger == .followUp
         var smartTurnConfig = SmartTurnEndpointDetector.Config()
         // Jarvis's own voice tail (or its echo on the Mac speakers) must not count as an answer.
-        let ignoredLeadingSeconds: TimeInterval = deferredWake ? 0 : mediaPlaying ? 0.8 : isReplyFollowUp ? Self.replyFollowUpEchoGuard : 0
+        let ignoresPlaybackTail = mediaPlaying && !waitsForSpeechToPauseMedia
+        let ignoredLeadingSeconds: TimeInterval = deferredWake ? 0 : ignoresPlaybackTail ? 0.8 : isReplyFollowUp ? Self.replyFollowUpEchoGuard : 0
         recordingIgnoredLeadingSeconds = ignoredLeadingSeconds
         var endpointFallbackConfig: VoiceEndpointDetector.Config = recordingInputIsBluetooth ? .closeTalk : .init()
         // Smart Turn normally answers at the first real endpoint. Two seconds matches its longest
@@ -472,20 +476,26 @@ extension AppState {
             : nil
         // An external mic over a video: only sound near the mic counts as speech. The endpoint
         // samples carry the input gain unless the audio is unprocessed.
-        let farSoundFloorDB: Float? = recordingMic == .external && mediaPlaying
-            ? -40 + (bypassAudioProcessing ? 0 : 20 * log10(AudioSignalProcessor.inputGain))
-            : nil
-        smartTurnEndpointDetector = useSmartTurnEndpoint
+        let captureGainDB = bypassAudioProcessing ? 0 : 20 * log10(AudioSignalProcessor.inputGain)
+        let pauseSpeechFloorDB = MediaPauseSpeechDuration.minimumRawDB + captureGainDB
+        let nearMicFloorDB: Float = waitsForSpeechToPauseMedia ? pauseSpeechFloorDB : -40 + captureGainDB
+        let farSoundFloorDB: Float? = recordingMic == .external && mediaPlaying ? nearMicFloorDB : nil
+        let speechDetector = useSmartTurnEndpoint || waitsForSpeechToPauseMedia
             ? SmartTurnEndpointDetector(
                 startTime: sessionStart,
                 config: smartTurnConfig,
                 ignoredLeadingSeconds: ignoredLeadingSeconds,
-                farSoundFloorDB: farSoundFloorDB
+                farSoundFloorDB: farSoundFloorDB,
+                detectsEndpoints: useSmartTurnEndpoint,
+                mediaPauseSpeechFloorDB: waitsForSpeechToPauseMedia ? pauseSpeechFloorDB : nil,
+                mediaPauseSpeechGain: waitsForSpeechToPauseMedia && bypassAudioProcessing ? AudioSignalProcessor.inputGain : 1
             )
             : nil
+        smartTurnEndpointDetector = useSmartTurnEndpoint ? speechDetector : nil
         if let farSoundFloorDB {
             owLog(String(format: "[SmartTurn] External mic over media: sound under %.0f dBFS counts as silence", farSoundFloorDB))
         }
+        return speechDetector
     }
 
     /// Arms the gate that ends a voice session once someone else is talking.
@@ -501,24 +511,20 @@ extension AppState {
         // the speakers' residual after echo cancellation keeps Silero hearing "speech" forever.
         // Not for buds (the music is paused, and their mic isn't the enrolled one) or over
         // Jarvis's reply (the window waits for it to end).
-        // An external mic: media pauses at once, and a YouTube video it leaves playing stays
-        // under `farSoundFloorDB`.
+        // On an external mic the endpoint detector filters distant playback by level.
         let watchesPlayback = mediaPlaying && recordingMic == .mac && !overReply
         // The gate scores against the session mic's profile every 0.5 s and cuts the session after
-        // ~2 s of "someone else". Scoring only, so the raw mic runs it too. On an external mic it
-        // only logs until its profile is checked in noise; the buds' call-mode mic is left out.
-        ownVoiceStopGate = armVoiceAutoStop && wakeLikeSession && [.mac, .external].contains(recordingMic)
-            && (targetSpeakerEnabled || watchesPlayback) && sessionProfile != nil
+        // ~2 s of "someone else". Use the actual input's profile, including headsets.
+        ownVoiceStopGate = armVoiceAutoStop && wakeLikeSession
+            && (targetSpeakerFiltersTranscription || watchesPlayback) && sessionProfile != nil
             && !VoiceTestInjector.shared.bypassesSpeakerChecks
             ? OwnVoiceStopGate(startTime: sessionStart, watchesPlayback: watchesPlayback)
             : nil
         ownVoiceCheckInFlight = false
         lastOwnVoiceCheck = sessionStart
         ownVoiceProfile = sessionProfile
-        ownVoiceGateLogsOnly = recordingMic != .mac
         if ownVoiceStopGate != nil {
-            owLog("[OwnVoiceStop] Armed for wake-word session" + (watchesPlayback ? " (media playing: only your voice keeps it open)" : "")
-                  + (ownVoiceGateLogsOnly ? " (\(recordingMic) mic: log only)" : ""))
+            owLog("[OwnVoiceStop] Armed on \(recordingMic), watches playback=\(watchesPlayback)")
         }
     }
 
@@ -534,10 +540,10 @@ extension AppState {
         // The Settings switch decides for every trigger, voice sessions included. Buds are the
         // exception: their mic hears the music played into the ear (measured 16 Oct 2026: SNR
         // −2 dB under Spotify, transcribed as Icelandic), so it pauses at once whatever the switch.
-        // So does an external mic, which Mac playback must not reach either.
+        // An external mic waits for sustained speech before pausing playback.
         // Not after a command: the user is judging the song or video it just started. Screen
         // mode does: its steps type and press, and playback must never reach them.
-        // A spoken "Jarvis" (often a false wake over the video) never pauses YouTube.
+        // A spoken "Jarvis" keeps YouTube playing on the Mac mic and buds.
         let pausesMedia = (!followsCommand || screenModeActive) && (audioDuckingEnabled || (recordingMic != .mac && mediaPlaying))
         // A "Jarvis" over media whose voice hasn't matched yet pauses nothing until it does.
         let probationProfile = pausesMedia && recordingTrigger == .wakeWord && mediaPlaying
@@ -555,12 +561,12 @@ extension AppState {
         if wakeProbation != nil {
             owLog(String(format: "[WakeProbation] Media playing and the voice not matched yet: nothing paused, %.0f s for your voice", WakeProbation.window))
         }
-        // A hidden session leaves the Mac's playback alone until it is shown. Buds and external
-        // mics still pause at once: their recording can't have the music in it.
+        // A hidden session leaves the Mac's playback alone until it is shown. Buds still pause
+        // at once. The external mic starts its pause only when the speech detector qualifies it.
         hiddenWakeMediaHold = nil
         if pausesMedia && wakeSessionHidden && recordingMic == .mac {
             hiddenWakeMediaHold = wakeProbation != nil
-        } else if pausesMedia {
+        } else if pausesMedia && recordingMic != .external {
             recordingMedia.begin(immediately: recordingMic != .mac, sparingYouTube: recordingTrigger == .wakeWord,
                                  holdingPause: wakeProbation != nil)
         }
@@ -745,7 +751,9 @@ extension AppState {
         }
 
         // The batch's entry in `session.speakerBatches`; written to /tmp/jarvis.log on every exit.
-        let (filtered, speakerLogIndex) = await filterTargetSpeaker(segment, segmentNumber: segmentNumber, session: session)
+        guard let (filtered, speakerLogIndex) = await filterTargetSpeaker(
+            segment, segmentNumber: segmentNumber, session: session
+        ) else { return }
         func noteSpeakers(_ update: (inout SpeakerBatchLog) -> Void) {
             noteSpeakerBatch(session, at: speakerLogIndex, update)
         }
@@ -769,7 +777,9 @@ extension AppState {
             let segmentText: String
             if shouldUseDiarization {
                 guard let diarizedText = try await transcribeDiarized(
-                    segment, filtered: filtered, segmentNumber: segmentNumber, session: session,
+                    session.verifiesCommandVoice && !filtered.acceptedAllVoice
+                        ? TargetSpeakerSegmentFiltering.apply(segment, result: filtered) : segment,
+                    filtered: filtered, segmentNumber: segmentNumber, session: session,
                     transcriber: transcriber, isAmbiguousTargetMatch: gate.isAmbiguousTargetMatch,
                     speakerLogIndex: speakerLogIndex
                 ) else { return }
@@ -938,12 +948,13 @@ extension AppState {
     }
 
     /// Runs the target-speaker gate on one batch. Returns its result and the batch's entry in
-    /// `session.speakerBatches` (nil when the gate is off).
+    /// `session.speakerBatches` (nil when the gate is off). A nil tuple withholds
+    /// an unverified wake batch from both transcription and command recovery.
     private func filterTargetSpeaker(
         _ segment: CompletedAudioSegment,
         segmentNumber: Int,
         session: RecordingTranscriptionSession
-    ) async -> (TargetSpeakerFilterResult, Int?) {
+    ) async -> (TargetSpeakerFilterResult, Int?)? {
         let filtered: TargetSpeakerFilterResult
         guard session.targetSpeakerEnabled else {
             owLog("[TargetSpeaker] Batch \(segmentNumber) targetSpeakerEnabled=false, bypassing filter")
@@ -959,31 +970,21 @@ extension AppState {
             return (filtered, nil)
         }
         owLog("[TargetSpeaker] Batch \(segmentNumber) filtering segment: samples=\(segment.samples.count), targetSpeakerEnabled=true, profileEmbeddings=\(session.targetSpeakerProfile?.embeddings.count ?? 0)")
-        let result = await targetSpeakerFilter.filter(
-            samples: segment.samples,
-            profile: session.targetSpeakerProfile,
-            enabled: true,
-            overPlayback: session.speakersPlayed
+        filtered = await targetSpeakerFilter.filter(
+            samples: segment.samples, profile: session.targetSpeakerProfile, enabled: true,
+            overPlayback: session.speakersPlayed,
+            mic: session.targetSpeakerMic, verifyCommand: session.verifiesCommandVoice,
+            commandThreshold: session.commandSpeakerThreshold
         )
-        // The filter's own verdict, before the wake-verified override below.
         WakeClipLog.shared.update(session.wakeClipID) {
-            $0.filterDecisions.append(result.shortBypass ? "shortBypass" : "\(result.decision)")
+            $0.filterDecisions.append(filtered.shortBypass ? "shortBypass" : "\(filtered.decision)")
         }
-        // One coherent voice in a session whose "Jarvis" already matched the user: that
-        // voice is the user. Holding it for a "Bu benim sesimdi" tap only lost commands.
-        if session.wakeSpeakerVerified, result.decision == .singleSpeakerUncertain, !result.wasFailClosed {
-            owLog("[TargetSpeaker] Batch \(segmentNumber) single speaker, voice already matched at the wake word — accepting")
-            filtered = TargetSpeakerFilterResult(
-                samples: segment.samples,
-                acceptedSampleCount: segment.samples.count,
-                hadVoiceActivity: result.hadVoiceActivity,
-                decision: .accepted,
-                wasFailClosed: false,
-                errorDescription: nil,
-                acceptedSampleRanges: [TargetSpeakerAcceptedRange(start: 0, end: segment.samples.count)]
-            )
-        } else {
-            filtered = result
+        // The wake may have been genuine and the next speaker someone else.
+        // Never recover an unmatched command from the original mix or clipboard.
+        if session.verifiesCommandVoice && (filtered.wasFailClosed || filtered.decision == .rejected) {
+            if let error = filtered.errorDescription { lastError = error }
+            owLog("[TargetSpeaker] Batch \(segmentNumber) command voice not verified, withholding batch")
+            return nil
         }
         owLog("[TargetSpeaker] Batch \(segmentNumber) filter result: decision=\(filtered.decision), acceptedSamples=\(filtered.acceptedSampleCount)/\(segment.samples.count), hadVoice=\(filtered.hadVoiceActivity), wasFailClosed=\(filtered.wasFailClosed)")
         if filtered.wasFailClosed, let error = filtered.errorDescription {
@@ -1099,26 +1100,6 @@ extension AppState {
         }
         // What the Mac plays is never transcribed, shown or offered as "Bu benim sesimdi".
         guard !session.speakersPlayed else {
-            // A called "Jarvis" (the speakers didn't say it, and Whisper confirmed a weak
-            // one): look for the user's command in the words. Nothing else is taken from it.
-            if session.trigger == .wakeWord, !session.wakeUnconfirmed {
-                do {
-                    let heard = try await transcriber.transcribe(
-                        audioData: segment.samples,
-                        language: language,
-                        overlapSampleCount: segment.overlapSampleCount
-                    ).trimmingCharacters(in: .whitespacesAndNewlines)
-                    guard !session.isCancelled else { return false }
-                    if !heard.isEmpty, !heard.hasPrefix("[BLANK"), !heard.hasPrefix("(BLANK") {
-                        session.playbackCommandTexts.append(heard)
-                    }
-                    owLog("[Jarvis] Batch \(segmentNumber) rejected while media played; transcribed for a command only: '\(heard)'")
-                    noteSpeakers { $0.notes.append("rejected while media played, transcribed for a command only") }
-                } catch {
-                    owLog("[Jarvis] Batch \(segmentNumber) command transcription over media failed: \(error)")
-                }
-                return false
-            }
             owLog("[Jarvis] Batch \(segmentNumber) rejected while media played; Whisper skipped (speaker audio is never salvaged)")
             noteSpeakers { $0.notes.append("rejected while media played, Whisper skipped") }
             return false
@@ -1409,10 +1390,12 @@ extension AppState {
     }
 
     func feedVoiceEndpoint(rawRMS: Float, at time: TimeInterval) {
-        if recordingState == .recording, rawRMS >= 0.008 {
+        guard recordingState == .recording else { return }
+        if rawRMS >= 0.008 {
             activeTranscriptionSession?.doneLastSpeechTime = time
         }
-        guard recordingState == .recording, var detector = voiceEndpointDetector else { return }
+        pauseMediaAfterSustainedSpeech()
+        guard var detector = voiceEndpointDetector else { return }
         let levelDecision = detector.process(rms: rawRMS, at: time)
         voiceEndpointDetector = detector
         if detector.speechDetected != recordingHeardSpeech { recordingHeardSpeech = detector.speechDetected }
@@ -1434,10 +1417,6 @@ extension AppState {
                   gate.endsTurnOverPlayback(endpointAt: endpoint.time,
                                             requiredSilence: smart.requiredSilence(after: endpoint),
                                             now: time) else { return }
-            guard !ownVoiceGateLogsOnly else {
-                owLog("[OwnVoiceStop] Would stop here (turn complete, your voice hasn't come back) — log only")
-                return
-            }
             owLog(String(format: "[OwnVoiceStop] Turn complete %.3f %.1f s ago and your voice hasn't come back — the rest is the media, stopping",
                          endpoint.probability, time - endpoint.time))
             decision = .stop
@@ -1485,13 +1464,22 @@ extension AppState {
         }
     }
 
+    private func pauseMediaAfterSustainedSpeech() {
+        guard let session = activeTranscriptionSession, session.mediaPauseSpeechDetector?.hasSustainedSpeech == true,
+              !wakeSessionHidden, !commandFollowUpAwaitingReplyEnd else { return }
+        if session.trigger == .wakeWord, wakeProbation != nil || weakWakeWordPending || session.wakeWordUnheard { return }
+        session.mediaPauseSpeechDetector = nil
+        owLog("[RecordingMedia] Sustained speech on the external mic — pausing playback")
+        recordingMedia.begin(immediately: true)
+    }
+
     /// Scores the last 1.5 s against the enrolled voice (one check at a time, every 0.5 s) and
     /// stops the session once someone other than the user has been talking for about 2 s, or,
     /// over media, once no window has been the user's for `noUserVoiceLimit`.
     /// Pauses are Smart Turn's call, not this gate's.
     func checkOwnVoiceEndpoint() {
-        guard recordingState == .recording, ownVoiceStopGate != nil, !ownVoiceCheckInFlight,
-              let profile = ownVoiceProfile, let audioEngine else { return }
+        guard recordingState == .recording, let initialGate = ownVoiceStopGate, !ownVoiceCheckInFlight,
+              let profile = ownVoiceProfile, let audioEngine, let session = activeTranscriptionSession else { return }
         let now = CACurrentMediaTime()
         guard now - lastOwnVoiceCheck >= OwnVoiceStopGate.checkInterval else { return }
         let samples = audioEngine.recentSamples(count: OwnVoiceStopGate.windowSamples)
@@ -1499,32 +1487,31 @@ extension AppState {
         lastOwnVoiceCheck = now
         ownVoiceCheckInFlight = true
         let filter = targetSpeakerFilter
-        let sessionID = activeTranscriptionSession?.id
         Task { [weak self] in
-            let score: Float?
+            let evidence: SpeakerEvidence?
             do {
-                score = try await filter.wakeSpeakerScore(samples: samples, profile: profile)
+                evidence = try await filter.speakerCheck(
+                    samples: samples, profile: profile, mic: session.targetSpeakerMic,
+                    playback: session.speakersPlayed, base: initialGate.userThreshold
+                )
             } catch {
-                owLog("[OwnVoiceStop] Speaker check failed, disarming: \(error)")
-                score = nil
+                owLog("[OwnVoiceStop] Speaker check failed, skipping window: \(error)")
+                evidence = nil
             }
-            guard let self else { return }
+            guard let self, self.activeTranscriptionSession === session else { return }
             self.ownVoiceCheckInFlight = false
-            guard self.recordingState == .recording, self.activeTranscriptionSession?.id == sessionID,
-                  var gate = self.ownVoiceStopGate else { return }
-            guard let score else {
-                self.ownVoiceStopGate = nil
-                return
-            }
+            guard self.recordingState == .recording, var gate = self.ownVoiceStopGate,
+                  let evidence else { return }
+            let score = evidence.score
             let speech = gate.speechDuration(endingAt: now)
-            let verdict = gate.record(score: score, at: now)
+            let verdict = gate.record(score: score, at: now, threshold: evidence.threshold)
             self.ownVoiceStopGate = gate
             // Every check, so a wrong "not your voice" can be traced to its window: when it was,
             // how loud, how much of it counted as speech and what the score made of it.
             let rms = sqrt(samples.reduce(0) { $0 + $1 * $1 } / Float(max(samples.count, 1)))
             let counted = speech < gate.minSpeechInWindow
                 ? String(format: "ignored, speech < %.1fs", gate.minSpeechInWindow)
-                : score >= gate.userThreshold ? "you" : score < gate.otherThreshold ? "not you" : "unsure"
+                : evidence.matches ? "you" : score < gate.otherThreshold ? "not you" : "unsure"
             owLog(String(format: "[OwnVoiceStop] window %.1f–%.1fs score %.3f speech %.1fs level %.1f dBFS%@ → %@",
                          now - gate.startTime - OwnVoiceStopGate.windowDuration, now - gate.startTime, score, speech,
                          VoiceEndpointDetector.dBFS(fromRMS: rms), self.mediaPlaying ? " media" : "", counted))
@@ -1536,13 +1523,7 @@ extension AppState {
             case .noUserVoice: String(format: " — no window was your voice for %.0f s over the media, stopping", gate.noUserVoiceLimit)
             }
             owLog(String(format: "[OwnVoiceStop] score %.3f speech %.1fs (user ≥%.2f, other <%.2f)%@",
-                         score, gate.speechDuration(endingAt: now), gate.userThreshold, gate.otherThreshold, outcome))
-            if self.ownVoiceGateLogsOnly {
-                owLog("[OwnVoiceStop] Would stop here — log only, the session goes on")
-                gate = OwnVoiceStopGate(startTime: now, watchesPlayback: gate.watchesPlayback)
-                self.ownVoiceStopGate = gate
-                return
-            }
+                         score, gate.speechDuration(endingAt: now), evidence.threshold, gate.otherThreshold, outcome))
             // A weak wake Whisper didn't confirm, with no word of the user's: the video called.
             if verdict == .noUserVoice, !gate.userHeard, self.activeTranscriptionSession?.wakeUnconfirmed == true {
                 self.hotkey?.externalCancelHandsFree()
@@ -1570,30 +1551,24 @@ extension AppState {
             discardActiveRecording(reason: "unconfirmed wake, never your voice")
             return
         }
-        guard now - lastWakeProbationCheck >= WakeProbation.checkInterval, let audioEngine else { return }
+        guard now - lastWakeProbationCheck >= WakeProbation.checkInterval, let audioEngine,
+              let session = activeTranscriptionSession else { return }
         let samples = audioEngine.recentSamples(count: OwnVoiceStopGate.windowSamples)
         guard samples.count >= OwnVoiceStopGate.windowSamples else { return }
         lastWakeProbationCheck = now
         wakeProbationCheckInFlight = true
         let filter = targetSpeakerFilter
-        let sessionID = activeTranscriptionSession?.id
         Task { [weak self] in
-            let score: Float?
-            do {
-                score = try await filter.wakeSpeakerScore(samples: samples, profile: probation.profile)
-            } catch {
-                owLog("[WakeProbation] Speaker check failed, letting the wake through: \(error)")
-                score = nil
-            }
-            guard let self else { return }
+            let evidence = try? await filter.speakerCheck(
+                samples: samples, profile: probation.profile, mic: session.targetSpeakerMic,
+                playback: session.speakersPlayed, base: TargetSpeakerFilter.wakeThreshold
+            )
+            guard let self, self.activeTranscriptionSession === session else { return }
             self.wakeProbationCheckInFlight = false
-            guard self.recordingState == .recording, self.activeTranscriptionSession?.id == sessionID,
-                  var current = self.wakeProbation else { return }
-            guard let score else {
-                self.confirmWakeProbation("speaker check unavailable")
-                return
-            }
-            let threshold = TargetSpeakerFilter.wakeThreshold
+            guard self.recordingState == .recording, var current = self.wakeProbation,
+                  let evidence else { return }
+            let score = evidence.score
+            let threshold = evidence.threshold
             owLog(String(format: "[WakeProbation] score %.3f (yours ≥%.2f)", score, threshold))
             if current.record(score: score, threshold: threshold) {
                 self.wakeProbation = current
@@ -1621,13 +1596,16 @@ extension AppState {
         lateWakeVoiceCheckInFlight = true
         let filter = targetSpeakerFilter
         Task { [weak self] in
-            let score = try? await filter.wakeSpeakerScore(samples: samples, profile: profile)
-            guard let self else { return }
+            let evidence = try? await filter.speakerCheck(
+                samples: samples, profile: profile, mic: session.targetSpeakerMic,
+                playback: session.speakersPlayed, base: TargetSpeakerFilter.wakeThreshold
+            )
+            guard let self, self.activeTranscriptionSession === session else { return }
             self.lateWakeVoiceCheckInFlight = false
-            guard let score, self.recordingState == .recording, self.activeTranscriptionSession === session,
-                  !session.wakeSpeakerVerified else { return }
-            let threshold = TargetSpeakerFilter.wakeThreshold
-            guard score >= threshold else { return }
+            guard self.recordingState == .recording, !session.wakeSpeakerVerified,
+                  let evidence, evidence.matches else { return }
+            let score = evidence.score
+            let threshold = evidence.threshold
             owLog(String(format: "[LateWakeVoice] score %.3f (yours ≥%.2f)", score, threshold))
             self.lateWakeVoiceMatches += 1
             guard self.lateWakeVoiceMatches >= Self.lateWakeVoiceMatchesNeeded else { return }
@@ -1680,6 +1658,7 @@ extension AppState {
         guard wakeProbation != nil else { return }
         revealWakeSession("your voice")
         wakeProbation = nil
+        if activeTranscriptionSession?.targetSpeakerMic == .external { return }
         // A weak wake also needs the word: the user talking to someone isn't a call.
         if weakWakeWordPending {
             heldPauseAwaitsWord = true
@@ -1728,7 +1707,7 @@ extension AppState {
     /// Echo-cancel this recording against what the Mac plays (`RecordingEchoCanceller`): only
     /// when opted in, something is playing, and there is a way to get the reference. Only the
     /// Mac mic: buds sit in the ear (no speaker echo), an external mic sits close to the mouth and
-    /// its recordings pause the music at once.
+    /// its recordings pause the music after sustained speech.
     func recordingEchoCancellationWanted(mic: TargetSpeakerMic) -> Bool {
         guard EchoCancellationSettings.recordingIsEnabled else { return false }
         if mic == .external, mediaPlaying {

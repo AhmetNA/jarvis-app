@@ -1,8 +1,8 @@
 import Foundation
 import Security
 
-/// The app was called OpenWhisper before; its Keychain items (API keys, Spotify token, voice
-/// profiles) move to the new service names once, on the first launch after the rename.
+/// Import API keys, Spotify tokens and voice profiles into Jarvis once.
+/// The source service names and completion flag must match existing installations.
 enum KeychainMigration {
     private static let doneKey = "keychainMigratedFromOpenWhisper"
     private static let services = [

@@ -25,7 +25,7 @@ enum AgentProjectMatch: Equatable, Sendable {
     case none
 }
 
-/// Matches a spoken project name ("voice to text local", "bitirme", "Open Visper") against
+/// Matches a spoken project name ("voice to text local", "bitirme", "Carvis") against
 /// the projects an app knows. Pure, so it is unit-tested.
 enum AgentProjectMatcher {
     private static let locale = Locale(identifier: "tr_TR")

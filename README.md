@@ -25,6 +25,10 @@ Your microphone audio and transcript stay on your Mac during normal dictation. O
   `--check` / `--transcribe <wav>` and return JSON, so adding a compatible ASR does not require a
   Swift model-specific integration.
 - **Natural dictation:** hold `Fn` / `Globe`, speak, and release to paste text at the cursor.
+- **Daily dictation stats** appear under **Today** in the menu bar. Expand the row to adjust
+  your typing speed (40 words per minute by default). Jarvis estimates time saved by subtracting
+  recording and processing time from estimated typing time. Only delivered dictations count.
+  The counter stores totals locally and starts fresh at local midnight.
 - **Hands-free mode:** press `Space` or `Enter` while holding `Fn` to lock recording.
 - **Turkish-friendly cleanup:** local Ollama models can fix punctuation, filler words, and phrasing.
 - **Flow bar:** a small live overlay shows recording, audio level, and transcription state.

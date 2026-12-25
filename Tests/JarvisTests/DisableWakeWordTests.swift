@@ -5,6 +5,7 @@ import XCTest
 final class DisableWakeWordTests: XCTestCase {
     func testExplicitStopListeningPhrases() {
         for text in ["Jarvis beni dinlemeyi bırak", "Hey Jarvis dinlemeyi kapat",
+                     "Sesi dinlemeyi kapat", "Sesli dinlemeyi kapatır mısın?",
                      "mikrofonu kapat", "sesle uyandırmayı kapatır mısın", "mikrofonu kapatır mısın", "Beni dinleme", "Dinlemeyi durdur",
                      "sesle uyandırmayı kapat", "sesle başlatmayı kapat",
                      "Lütfen mikrofonu kapat", "Jarvis, beni dinlemeyi bırak lütfen."] {

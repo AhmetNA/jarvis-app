@@ -11,6 +11,8 @@ enum CommandFollowUp {
         case video
         /// Videos were just read out: "ikincisi", "aç", "başka".
         case youtubeList
+        /// Only after an incomplete name: a channel alone is enough, "aç" alone isn't.
+        case youtubeClarification
     }
 
     /// The domain a command that ran sets for its follow-up; nil when "sonraki" means nothing.
@@ -53,15 +55,19 @@ enum CommandFollowUp {
 
     /// The command a bare answer means after a `domain` command, or nil when it is none.
     /// `listed`: the YouTube list just read, for "Barış Soydan'ı aç".
-    static func resolve(_ text: String, after domain: Domain, listed: [YouTubeList.Video] = []) -> VoiceCommand? {
-        if domain == .youtubeList {
+    static func resolve(_ text: String, after domain: Domain, listed: [YouTubeList.Video] = [], offset: Int = 0) -> VoiceCommand? {
+        if domain == .youtubeList || domain == .youtubeClarification {
+            if domain == .youtubeClarification,
+               let action = YouTubeList.channelAction(text, in: listed.dropFirst(offset).prefix(YouTubeList.pageSize)) {
+                return .system(.browser(action))
+            }
             // The mic opened over the list being read, so the request is often the last
             // sentence after an echo Whisper misheard ("… Barış Soy'dan açabilir miyiz. Evet.").
             let sentences = text.split(whereSeparator: { ".!?".contains($0) })
                 .map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
             for part in [text] + sentences.reversed() {
                 if let number = YouTubeList.pick(in: part, requireVerb: false) { return .system(.browser(.youtubePick(number))) }
-                if YouTubeList.isBarePlay(part) { return .system(.browser(.youtubePick(1))) }
+                if domain == .youtubeList, YouTubeList.isBarePlay(part) { return .system(.browser(.youtubePick(1))) }
                 if YouTubeList.isMore(part) { return .system(.browser(.youtubeMore)) }
                 if let name = YouTubeList.named(in: part, listed: listed) { return .system(.browser(.youtubeTitle(name))) }
                 // "Orkun'un videosunu aç": by channel or title, even one not read aloud.
@@ -80,7 +86,7 @@ enum CommandFollowUp {
         case (.video, .next): return .system(.video(.next))
         case (.video, .pause): return .system(.video(.pause))
         case (.video, .resume): return .system(.video(.play))
-        case (.video, .previous), (.youtubeList, _): return nil
+        case (.video, .previous), (.youtubeList, _), (.youtubeClarification, _): return nil
         }
     }
 
