@@ -84,6 +84,7 @@ extension AppState {
         Task { await ModelDownloads.shared.updateInstalledModels { await self.refreshOllamaStatus() } }
         owLog("[Jarvis] Ollama available: \(ollamaAvailable)")
         owLog("[Jarvis] Selected cleanup available: \(cleanupAvailable)")
+        if !ollamaAvailable, ModelDownloads.isInstalled(.ollama) { waitForOllama() }
 
         // Setup reminders
         reminderManager = ReminderManager.shared
@@ -356,6 +357,18 @@ extension AppState {
         }
     }
 
+    /// At login Jarvis can be up before Ollama (23 Dec 2026: the local model then stayed unused
+    /// until the next restart): ask again for two minutes.
+    private func waitForOllama() {
+        Task {
+            for _ in 0..<24 where !ollamaAvailable {
+                try? await Task.sleep(for: .seconds(5))
+                await refreshOllamaStatus()
+            }
+            owLog("[Jarvis] Ollama after waiting: \(ollamaAvailable)")
+        }
+    }
+
     /// Cleanup counts as available only when the selected model is actually installed, not
     /// merely when Ollama is running. When it is, the model is loaded in the background so the
     /// first dictation doesn't wait on the cold load.
@@ -363,8 +376,7 @@ extension AppState {
         ollamaAvailable = await LLMCleanup.checkAvailability()
         let model = ollamaModel
         cleanupAvailable = ollamaAvailable ? await LLMCleanup.isModelInstalled(model) : false
-        await SpotifyManager.refreshParserInstalled()
-        spotifyParserInstalled = SpotifyManager.parserInstalled
+        await SpotifyManager.refreshLocalModelInstalled()
         if cleanupAvailable && llmCleanupEnabled {
             Task.detached(priority: .utility) { await LLMCleanup.warmUp(model: model) }
         }

@@ -984,11 +984,13 @@ final class SpotifyManager: @unchecked Sendable {
         // "music" lets a sentence without the usual words ("bir derdim var aç") reach the parser.
         var domainSpotify = false
         if rules == nil, setFit, let domain = await SetFitDecider.decide(.commandDomain, text: text), domain.confident {
-            guard domain.label == "spotify" else {
+            // Said to Jarvis, only "not a command" is trusted: "blinding lights aç" and "espresso
+            // aç" score 0.92–0.98 as another command (25 Dec 2026).
+            guard domain.label == "spotify" || (commandMode && domain.label != "hicbiri") else {
                 owLog("[Spotify] command_domain → \(domain.label); no music parse")
                 return false
             }
-            domainSpotify = llmAvailable
+            domainSpotify = domain.label == "spotify" && llmAvailable
         }
         var spotifyPlaying = false
         if natural {
@@ -1001,12 +1003,11 @@ final class SpotifyManager: @unchecked Sendable {
         // one Ollama round trip, not SetFit + Ollama. A confident SetFit answer cancels it.
         // A voice session warms the model when it starts, but a cold load still takes
         // several seconds; dictation keeps the short timeout so pasting isn't held up.
-        // With the cloud, Gemma isn't warmed, so its fallback gets the long timeout too.
-        // The fine-tuned parser runs locally (~0.4 s warm), also while the chat is on the cloud.
-        let parser = ollamaAvailable && Self.parserInstalled
-        let model = parser ? SpotifyRequestParser.parserModel : selectedOllamaModel
+        // The local model parses (~0.3 s warm), also while the chat is on the cloud (~2 s).
+        let local = ollamaAvailable && Self.localModelInstalled
+        let model = selectedOllamaModel
         let timeout: TimeInterval = commandMode ? 15 : 3
-        let llm: Task<SpotifyRequestParser.OllamaParse?, Never>? = if parser {
+        let llm: Task<SpotifyRequestParser.OllamaParse?, Never>? = if local {
             Task { await SpotifyRequestParser.queryOllama(transcript: text, model: model, timeout: timeout) }
         } else if let cloud {
             Task { await SpotifyRequestParser.queryCloud(transcript: text, client: cloud, model: cloud.cloudModel, timeout: timeout) }
@@ -1015,8 +1016,8 @@ final class SpotifyManager: @unchecked Sendable {
         } else {
             nil
         }
-        let llmName = parser ? "Parser" : cloud == nil ? "Ollama" : "Cloud"
-        var parse = setFit ? await setFitParse(text, ollamaAvailable: llmAvailable) : nil
+        let llmName = local || cloud == nil ? "Ollama" : "Cloud"
+        var parse = setFit ? await setFitParse(text, ollamaAvailable: llmAvailable, commandMode: commandMode) : nil
         if parse != nil {
             llm?.cancel()
         } else if let llm {
@@ -1024,7 +1025,7 @@ final class SpotifyManager: @unchecked Sendable {
             if let parse { owLog("[Spotify] \(llmName) parse for '\(text)': \(parse)") }
             // A search SetFit left to the LLM goes ahead with the rule-based split.
             if parse == nil, cloud != nil, setFit {
-                parse = await setFitParse(text, ollamaAvailable: false)
+                parse = await setFitParse(text, ollamaAvailable: false, commandMode: commandMode)
             }
         }
         let decision = decide(rules: rules, parse: parse, text: text, spotifyPlaying: spotifyPlaying, commandMode: commandMode)
@@ -1054,11 +1055,13 @@ final class SpotifyManager: @unchecked Sendable {
     /// Ollama is up and the rules can't split it: SetFit only classifies, and a bare
     /// "Coldplay Yellow" still needs Ollama's title/artist split.
     /// Without Ollama a search goes ahead with the rule-based split.
-    private static func setFitParse(_ text: String, ollamaAvailable: Bool) async -> SpotifyRequestParser.OllamaParse? {
+    /// Said to Jarvis, "none" is left to the LLM too: "Bad Guy aç" scores 0.97 as none.
+    private static func setFitParse(_ text: String, ollamaAvailable: Bool, commandMode: Bool) async -> SpotifyRequestParser.OllamaParse? {
         guard let decision = await SetFitDecider.decide(.spotifyIntent, text: text), decision.confident,
               let intent = SpotifyRequestParser.OllamaIntent(rawValue: decision.label)
         else { return nil }
         if intent == .search && ollamaAvailable && !rulesSplitSearch(text) { return nil }
+        if intent == .none && ollamaAvailable && commandMode { return nil }
         return SpotifyRequestParser.OllamaParse(intent: intent)
     }
 
@@ -1080,12 +1083,12 @@ final class SpotifyManager: @unchecked Sendable {
 
     private static let decisionCache = DecisionCache()
 
-    private static let parserInstalledFlag = OSAllocatedUnfairLock(initialState: false)
-    /// Whether the fine-tuned Spotify parser (`SpotifyRequestParser.parserModel`) is in Ollama.
-    static var parserInstalled: Bool { parserInstalledFlag.withLock { $0 } }
-    static func refreshParserInstalled() async {
-        let installed = await LLMCleanup.isModelInstalled(SpotifyRequestParser.parserModel)
-        parserInstalledFlag.withLock { $0 = installed }
+    private static let localModelInstalledFlag = OSAllocatedUnfairLock(initialState: false)
+    /// Whether `selectedOllamaModel` is in Ollama.
+    static var localModelInstalled: Bool { localModelInstalledFlag.withLock { $0 } }
+    static func refreshLocalModelInstalled() async {
+        let installed = await LLMCleanup.isModelInstalled(selectedOllamaModel)
+        localModelInstalledFlag.withLock { $0 = installed }
     }
 
     /// Whether media paused for a voice command may play again once `text` was handled.

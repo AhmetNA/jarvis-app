@@ -1376,13 +1376,10 @@ extension AppState {
         if trigger == .wakeWord, !nextWakeSessionHidden { WakeChime.play() }
         // Load the model while the user is still speaking; after an idle night Ollama has
         // unloaded it and the cold load alone outlasts a command's wait.
-        // With the chat on the cloud, commands are parsed there too and Gemma isn't needed.
-        if ollamaAvailable && !JarvisChat.cloudReady {
+        // Spotify requests are parsed locally also while the chat is on the cloud.
+        if ollamaAvailable {
             let model = SpotifyManager.selectedOllamaModel
             Task.detached { await LLMCleanup.warmUp(model: model) }
-        }
-        if ollamaAvailable && SpotifyManager.parserInstalled {
-            Task.detached { await LLMCleanup.warmUp(model: SpotifyRequestParser.parserModel) }
         }
         JarvisVoice.shared.warmUp()
     }

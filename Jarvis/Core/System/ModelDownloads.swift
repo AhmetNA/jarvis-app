@@ -2,8 +2,7 @@ import Foundation
 import Observation
 
 /// One-click downloads from Settings › Modeller, with no browser: Ollama itself (the official
-/// GitHub release), the SetFit decision models and the fine-tuned Spotify Gemma (both from the
-/// public Hugging Face repo `repo`).
+/// GitHub release) and the SetFit decision models (from the public Hugging Face repo `repo`).
 ///
 /// An install made here records which Hub file versions it holds. At launch, newer files on
 /// the Hub replace them in the background, so a model published with `tools/hf_upload.sh`
@@ -16,20 +15,18 @@ final class ModelDownloads {
     nonisolated static let repo = "AhmetNA/JarvisModels"
 
     enum Item: String, CaseIterable, Identifiable {
-        case ollama, setfit, spotifyGemma
+        case ollama, setfit
         var id: String { rawValue }
         var title: String {
             switch self {
             case .ollama: "Ollama (yerel dil modeli çalıştırıcısı)"
             case .setfit: "Karar modeli (SetFit)"
-            case .spotifyGemma: "Spotify komut modeli (Jarvis Gemma)"
             }
         }
         var size: String {
             switch self {
             case .ollama: "~200 MB"
             case .setfit: "~250 MB"
-            case .spotifyGemma: "~5 GB"
             }
         }
     }
@@ -59,8 +56,6 @@ final class ModelDownloads {
             return files.isExecutableFile(atPath: folder.appendingPathComponent(".venv/bin/python").path)
                 && files.fileExists(atPath: folder.appendingPathComponent("server.py").path)
                 && files.fileExists(atPath: folder.appendingPathComponent("shared/current/manifest.json").path)
-        case .spotifyGemma:
-            return SpotifyManager.parserInstalled
         }
     }
 
@@ -80,7 +75,6 @@ final class ModelDownloads {
                 switch item {
                 case .ollama: try await installOllama()
                 case .setfit: try await installHubFolder(.setfit)
-                case .spotifyGemma: try await installSpotifyGemma()
                 }
                 owLog("[Models] Installed \(item.rawValue)")
             } catch {
@@ -95,19 +89,15 @@ final class ModelDownloads {
     /// At launch: brings models this app downloaded up to the versions on the Hub.
     func updateInstalledModels(then done: @escaping @MainActor () async -> Void) async {
         var updated = false
-        for item in [Item.setfit, .spotifyGemma] where !Self.record(item).isEmpty && jobs[item] == nil {
+        for item in [Item.setfit] where !Self.record(item).isEmpty && jobs[item] == nil {
             guard let files = try? await Self.hubFiles(item), !files.isEmpty else { continue }
             let record = Self.record(item)
             guard files.contains(where: { record[$0.path] != $0.oid }) else { continue }
             owLog("[Models] Updating \(item.rawValue) from the Hub")
             jobs[item] = Job(status: "Güncelleniyor…")
             do {
-                if item == .setfit {
-                    try await installHubFolder(.setfit)
-                    if SetFitDecider.isReady { await SetFitDecider.shared.reload() }
-                } else {
-                    try await installSpotifyGemma()
-                }
+                try await installHubFolder(.setfit)
+                if SetFitDecider.isReady { await SetFitDecider.shared.reload() }
                 updated = true
                 owLog("[Models] Updated \(item.rawValue)")
             } catch {
@@ -280,54 +270,6 @@ final class ModelDownloads {
                                    log: log, directory: destination, onLine: show)
         try await SetupProcess.run(uv.path, ["pip", "install", "--python", python.path, "-r", "requirements.txt"],
                                    log: log, directory: destination, onLine: show)
-    }
-
-    /// The fine-tuned Spotify Gemma: a GGUF plus `ollama.json` (template, renderer, parser,
-    /// parameters), handed to the running Ollama under `SpotifyRequestParser.parserModel`.
-    private func installSpotifyGemma() async throws {
-        guard await LLMCleanup.checkAvailability() else { throw InstallError("önce Ollama'yı indirin") }
-        let files = try await Self.hubFiles(.spotifyGemma)
-        guard let gguf = files.first(where: { $0.path.hasSuffix(".gguf") }), let digest = gguf.sha256,
-              let config = files.first(where: { $0.path.hasSuffix("ollama.json") }) else {
-            throw InstallError("Hugging Face'te model yok")
-        }
-        let downloads = JarvisVoice.supportDirectory.appendingPathComponent("downloads")
-        let configFile = downloads.appendingPathComponent("spotify-gemma-ollama.json")
-        try await FileDownload.run(Self.hubURL(config.path), to: configFile) { _, _ in }
-        var body = try JSONSerialization.jsonObject(with: Data(contentsOf: configFile)) as? [String: Any] ?? [:]
-        try? FileManager.default.removeItem(at: configFile)
-
-        let ollama = URL(string: "http://localhost:11434")!
-        let blob = ollama.appendingPathComponent("api/blobs/sha256:\(digest)")
-        var head = URLRequest(url: blob)
-        head.httpMethod = "HEAD"
-        let known = (try? await URLSession.shared.data(for: head)).flatMap { ($0.1 as? HTTPURLResponse)?.statusCode } == 200
-        if !known {
-            let model = downloads.appendingPathComponent("spotify-gemma.gguf")
-            defer { try? FileManager.default.removeItem(at: model) }
-            try await FileDownload.run(Self.hubURL(gguf.path), to: model, progress: progress(.spotifyGemma, "İndiriliyor…"))
-            jobs[.spotifyGemma] = Job(status: "Ollama'ya ekleniyor…")
-            var upload = URLRequest(url: blob, timeoutInterval: 3600)
-            upload.httpMethod = "POST"
-            let (_, response) = try await URLSession.shared.upload(for: upload, fromFile: model)
-            let code = (response as? HTTPURLResponse)?.statusCode ?? 0
-            guard code == 200 || code == 201 else { throw InstallError("Ollama HTTP \(code)") }
-        }
-        jobs[.spotifyGemma] = Job(status: "Ollama'ya ekleniyor…")
-        body["model"] = SpotifyRequestParser.parserModel
-        body["files"] = ["model.gguf": "sha256:\(digest)"]
-        body["stream"] = false
-        var create = URLRequest(url: ollama.appendingPathComponent("api/create"), timeoutInterval: 600)
-        create.httpMethod = "POST"
-        create.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        create.httpBody = try JSONSerialization.data(withJSONObject: body)
-        let (data, response) = try await URLSession.shared.data(for: create)
-        guard (response as? HTTPURLResponse)?.statusCode == 200 else {
-            let message = (try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["error"] as? String
-            throw InstallError(message ?? "Ollama modeli oluşturamadı")
-        }
-        try Self.saveRecord(.spotifyGemma, [gguf.path: gguf.oid, config.path: config.oid])
-        await SpotifyManager.refreshParserInstalled()
     }
 }
 

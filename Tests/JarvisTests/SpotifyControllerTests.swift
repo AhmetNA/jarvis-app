@@ -124,7 +124,7 @@ final class SpotifyControllerTests: XCTestCase {
         let rows = cases.split(separator: "\n").map { $0.components(separatedBy: "|") }
         var right = 0
         for row in rows {
-            let parse = await SpotifyRequestParser.queryOllama(transcript: row[0], model: SpotifyRequestParser.parserModel, timeout: 15)
+            let parse = await SpotifyRequestParser.queryOllama(transcript: row[0], model: LLMCleanup.defaultModel, timeout: 15)
             var got = "not a search"
             if case .search(let request)? = SpotifyManager.decide(rules: nil, parse: parse, text: row[0], commandMode: true) {
                 let item = await liveItem(request)

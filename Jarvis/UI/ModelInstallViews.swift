@@ -109,7 +109,6 @@ struct ModelDownloadRow: View {
                         downloads.install(item) { await finished() }
                     }
                     .controlSize(.small)
-                    .disabled(item == .spotifyGemma && !appState.ollamaAvailable)
                 }
             }
             if let job = downloads.jobs[item] {
@@ -118,8 +117,6 @@ struct ModelDownloadRow: View {
                 } else {
                     ProgressView().progressViewStyle(.linear)
                 }
-            } else if item == .spotifyGemma && !installed && !appState.ollamaAvailable {
-                Text("Önce Ollama'yı indirin.").font(.caption).foregroundStyle(.secondary)
             }
             if let failure = downloads.failures[item] {
                 Text(String(format: loc("İndirilemedi: %@"), failure))
@@ -132,14 +129,13 @@ struct ModelDownloadRow: View {
     private var installed: Bool {
         switch item {
         case .ollama: appState.ollamaAvailable || ModelDownloads.isInstalled(.ollama)
-        case .spotifyGemma: appState.spotifyParserInstalled
         case .setfit: appState.setFitStatus.hasPrefix(loc("Hazır")) || ModelDownloads.isInstalled(.setfit)
         }
     }
 
     private func finished() async {
         switch item {
-        case .ollama, .spotifyGemma: await appState.refreshOllamaStatus()
+        case .ollama: await appState.refreshOllamaStatus()
         case .setfit: appState.applyDecisionEngine()
         }
     }
